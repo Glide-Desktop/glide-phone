@@ -96,6 +96,12 @@ internal class TrustedConnection(
             packet.optJSONObject("payloadTransferInfo")?.optInt("port", -1)?.takeIf { it > 0 }
                 ?.let { body.put(ProtocolPackets.KEY_PAYLOAD_PORT, it) }
 
+            if (type == ProtocolPackets.TYPE_HEARTBEAT && (pending.peer.glideProtocol ?: 0) >= 2) {
+                sendRaw(JSONObject().put("id", System.currentTimeMillis())
+                    .put("type", ProtocolPackets.TYPE_HEARTBEAT).put("body", JSONObject()).toString())
+                return
+            }
+
             if (type == ProtocolPackets.TYPE_PAIR) {
                 val pair = body.opt("pair") as? Boolean ?: true
                 trusted.remove(pending.peer.id, identity.id, pending.certificate)

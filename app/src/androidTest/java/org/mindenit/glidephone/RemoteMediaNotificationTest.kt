@@ -19,6 +19,9 @@ class RemoteMediaNotificationTest {
 
     @Before
     fun setUp() {
+        if (android.os.Build.VERSION.SDK_INT >= 33) {
+            instrumentation.uiAutomation.grantRuntimePermission(context.packageName, android.Manifest.permission.POST_NOTIFICATIONS)
+        }
         GlideHub.offline = true
         instrumentation.runOnMainSync { GlideHub.resetForTests() }
     }

@@ -15,8 +15,15 @@ cleanup() {
 }
 trap cleanup EXIT
 mkdir -p "$work/config" "$work/data"
+mkdir -p "$work/bin"
+cat > "$work/bin/wl-copy" <<'EOF'
+#!/bin/sh
+cat > "$GLIDE_TEST_CLIPBOARD"
+EOF
+chmod +x "$work/bin/wl-copy"
 
 # The daemon in its own bus; the bus address is written for us to talk to it.
+PATH="$work/bin:$PATH" GLIDE_TEST_CLIPBOARD="$work/clipboard" WAYLAND_DISPLAY=glide-test-no-compositor \
 XDG_CONFIG_HOME="$work/config" XDG_DATA_HOME="$work/data" dbus-run-session -- bash -c \
   "echo \$DBUS_SESSION_BUS_ADDRESS > '$work/bus'; exec '$desktop_bin' --daemon" > "$work/daemon.log" 2>&1 &
 runner=$!
@@ -54,6 +61,7 @@ $adb shell am instrument -w -e class org.mindenit.glidephone.LiveDesktopTest \
   -e desktopHost 10.0.2.2 -e desktopPort "$port" -e desktopId "$desktop_id" \
   org.mindenit.glidephone.test/androidx.test.runner.AndroidJUnitRunner | tee "$work/instrument.log"
 grep -q '^OK (1 test)' "$work/instrument.log"
+test "$(cat "$work/clipboard")" = "glide-live-from-phone"
 
 # What the desktop now shows for the phone.
 state="$(call ListDevicesJson | cut -d' ' -f2-)"

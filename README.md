@@ -22,3 +22,13 @@ for signing.
 ./gradlew :app:connectedDebugAndroidTest            # on a device or emulator
 scripts/live-desktop-test.sh <glide-phone binary>   # emulator against a real desktop build
 ```
+
+New pairings require a desktop with Glide protocol 2: update both apps and compare the
+same verification code before confirming on each device. Existing pairs remain valid.
+The Android emulator uses NAT, so LAN broadcast discovery may require forwarding.
+
+Connection and pairing diagnostics (without clipboard or message contents):
+
+```sh
+adb logcat -s GlideLink:I GlidePairing:I GlideDiscovery:I
+```

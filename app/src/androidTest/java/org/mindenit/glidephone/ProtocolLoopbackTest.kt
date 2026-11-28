@@ -7,6 +7,7 @@ import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.ByteArrayInputStream
@@ -83,6 +84,32 @@ class ProtocolLoopbackTest {
             assertFalse(atB.socket.useClientMode)  // dialed TCP => TLS server
         } finally {
             atA.socket.close(); atB.socket.close()
+        }
+    }
+
+    @Test
+    fun trustedConnectionAnswersHeartbeatWithoutForwardingItToPlugins() {
+        val a = identity("heartbeat-a")
+        val b = identity("heartbeat-b")
+        val (atA, atB) = handshakePair(a, b)
+        val delivered = AtomicInteger()
+        val connection = TrustedConnection(
+            atA, a, TrustedPeerStore(context, storeA), { false }, { null }
+        ) { _, _ -> delivered.incrementAndGet() }
+        val runner = pool.submit { runCatching { connection.run { true } } }
+        try {
+            atB.socket.soTimeout = 5_000
+            atB.socket.outputStream.write(
+                """{"id":1,"type":"glide.heartbeat","body":{}}""".plus("\n").toByteArray()
+            )
+            atB.socket.outputStream.flush()
+            val response = org.json.JSONObject(atB.socket.inputStream.bufferedReader().readLine())
+            assertEquals(ProtocolPackets.TYPE_HEARTBEAT, response.getString("type"))
+            assertEquals(0, delivered.get())
+        } finally {
+            atA.socket.close()
+            atB.socket.close()
+            runner.get(5, TimeUnit.SECONDS)
         }
     }
 
@@ -173,6 +200,70 @@ class ProtocolLoopbackTest {
             assertEquals(0, shown.get())
         } finally {
             atA.socket.close(); atB.socket.close()
+        }
+    }
+
+    @Test
+    fun failedPinSendsRejectionToThePeer() {
+        val a = identity("failed-pin-a")
+        val b = identity("failed-pin-b")
+        val (atA, atB) = handshakePair(a, b)
+        val blocked = File(context.noBackupFilesDir, "blocked-${UUID.randomUUID()}")
+        blocked.writeText("not a directory")
+        val session = PairingSession(atA, a, TrustedPeerStore(context, "${blocked.name}/peers.json"))
+        val shown = CountDownLatch(1)
+        val result = pool.submit<IncomingHandshake.Pending> { session.run({ shown.countDown() }, { }) }
+        try {
+            session.initiate()
+            assertTrue(shown.await(5, TimeUnit.SECONDS))
+            atB.socket.soTimeout = 5_000
+            val reader = atB.socket.inputStream.bufferedReader()
+            val request = PairingPacket.parse(reader.readLine())!!
+            assertTrue(request.accepted)
+            assertNotNull(request.pairId)
+            session.decide(true)
+            assertTrue(PairingPacket.parse(reader.readLine())!!.accepted)
+            atB.socket.outputStream.write(PairingPacket.response(true, pairId = request.pairId).toByteArray())
+            atB.socket.outputStream.flush()
+            assertFalse(PairingPacket.parse(reader.readLine())!!.accepted)
+            assertTrue(runCatching { result.get(5, TimeUnit.SECONDS) }.isFailure)
+        } finally {
+            atA.socket.close()
+            atB.socket.close()
+            blocked.delete()
+        }
+    }
+
+    @Test
+    fun responsesFromAnotherPairingAttemptAreIgnored() {
+        val a = identity("attempt-a")
+        val b = identity("attempt-b")
+        val (atA, atB) = handshakePair(a, b)
+        val store = TrustedPeerStore(context, storeA)
+        val session = PairingSession(atA, a, store)
+        val shown = CountDownLatch(1)
+        val result = pool.submit<IncomingHandshake.Pending> { session.run({ shown.countDown() }, { }) }
+        try {
+            session.initiate()
+            assertTrue(shown.await(5, TimeUnit.SECONDS))
+            atB.socket.soTimeout = 5_000
+            val reader = atB.socket.inputStream.bufferedReader()
+            val pairId = requireNotNull(PairingPacket.parse(reader.readLine())?.pairId)
+            session.decide(true)
+            assertEquals(pairId, PairingPacket.parse(reader.readLine())?.pairId)
+            val wrongId = pairId xor 1
+            atB.socket.outputStream.write(PairingPacket.response(true, pairId = wrongId).toByteArray())
+            atB.socket.outputStream.write(PairingPacket.response(false, pairId = wrongId).toByteArray())
+            atB.socket.outputStream.flush()
+            assertTrue(runCatching { result.get(500, TimeUnit.MILLISECONDS) }.exceptionOrNull() is java.util.concurrent.TimeoutException)
+            assertNull(store.certificate(b.id, a.id))
+            atB.socket.outputStream.write(PairingPacket.response(true, pairId = pairId).toByteArray())
+            atB.socket.outputStream.flush()
+            result.get(5, TimeUnit.SECONDS)
+            assertEquals(b.certificate, store.certificate(b.id, a.id))
+        } finally {
+            atA.socket.close()
+            atB.socket.close()
         }
     }
 

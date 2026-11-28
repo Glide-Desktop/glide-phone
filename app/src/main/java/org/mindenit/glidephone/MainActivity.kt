@@ -759,6 +759,10 @@ private fun DeviceDiscoverySection(
             InfoCard(Icons.Outlined.Info, "Не вдалося сполучити", "Запит відхилено або минув час очікування.")
             Spacer(Modifier.height(8.dp))
         }
+        PairingConnector.Event.UpdateRequired -> {
+            InfoCard(Icons.Outlined.Info, "Потрібне оновлення", "Оновіть Glide Phone на комп’ютері, щоб безпечно сполучити пристрої.")
+            Spacer(Modifier.height(8.dp))
+        }
         else -> Unit
     }
 

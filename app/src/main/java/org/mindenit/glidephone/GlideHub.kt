@@ -118,7 +118,7 @@ internal object GlideHub {
                     "«${event.name}» хоче підключитися. Код: ${event.code}"
                 )
             }
-            PairingConnector.Event.Failed -> {
+            PairingConnector.Event.Failed, PairingConnector.Event.UpdateRequired -> {
                 (pairingEvent as? PairingConnector.Event.Verify)?.let { RemoteNotifications.cancel(context, "pair-${it.id}") }
                 pairingEvent = event
             }

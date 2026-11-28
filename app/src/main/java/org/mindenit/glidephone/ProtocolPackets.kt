@@ -12,6 +12,7 @@ internal object ProtocolPackets {
     const val TYPE_NOTIFICATION_REQUEST = "kdeconnect.notification.request"
     const val TYPE_FINDMYPHONE_REQUEST = "kdeconnect.findmyphone.request"
     const val TYPE_PING = "kdeconnect.ping"
+    const val TYPE_HEARTBEAT = "glide.heartbeat"
 
     // ---- Glide-only extensions (other KDE Connect apps ignore them) ----
 

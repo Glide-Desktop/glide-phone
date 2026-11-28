@@ -30,11 +30,13 @@ internal class OutgoingPairingSession(
             throw IOException("Already trusted peer must use reconnection")
         }
         val timestamp = System.currentTimeMillis() / 1000
+        val explicitConfirmation = (pending.peer.glideProtocol ?: 0) >= 2
+        val pairId = if (explicitConfirmation) java.security.SecureRandom().nextLong().ushr(1) else null
         val state = PairingState(timestamp, SystemClock.elapsedRealtime(),
             identity.certificate.publicKey.encoded, pending.certificate.publicKey.encoded)
         var success = false
         try {
-            socket.outputStream.write(PairingPacket.request(timestamp).toByteArray(Charsets.UTF_8))
+            socket.outputStream.write(PairingPacket.request(timestamp, pairId = pairId).toByteArray(Charsets.UTF_8))
             socket.outputStream.flush()
             showCode(state.verificationCode)
             socket.soTimeout = 250
@@ -44,7 +46,13 @@ internal class OutgoingPairingSession(
                 val selected = decision
                 if (!localProcessed && selected != null) {
                     localProcessed = true
-                    if (selected) state.confirmLocally(SystemClock.elapsedRealtime()) else state.reject()
+                    if (selected) {
+                        state.confirmLocally(SystemClock.elapsedRealtime())
+                        if (explicitConfirmation) {
+                            socket.outputStream.write(PairingPacket.response(true, pairId = pairId).toByteArray(Charsets.UTF_8))
+                            socket.outputStream.flush()
+                        }
+                    } else state.reject()
                 }
                 if (state.status != PairingState.Status.WAITING) break
                 val next = try { socket.inputStream.read() } catch (_: SocketTimeoutException) { continue }
@@ -52,7 +60,10 @@ internal class OutgoingPairingSession(
                 if (next == '\n'.code) {
                     val message = PairingPacket.parse(line.toString(Charsets.UTF_8.name()))
                     line.reset()
-                    if (message != null) state.onPeerResponse(message.accepted, SystemClock.elapsedRealtime())
+                    if (message != null && (!explicitConfirmation ||
+                            (message.pairId == pairId && message.timestampSeconds == null))) {
+                        state.onPeerResponse(message.accepted, SystemClock.elapsedRealtime())
+                    }
                 } else {
                     if (line.size() >= IdentityPacket.MAX_BYTES) throw IOException("Packet too large")
                     line.write(next)
@@ -68,7 +79,7 @@ internal class OutgoingPairingSession(
         } finally {
             if (!success) {
                 runCatching {
-                    socket.outputStream.write(PairingPacket.response(false).toByteArray(Charsets.UTF_8))
+                    socket.outputStream.write(PairingPacket.response(false, pairId = pairId).toByteArray(Charsets.UTF_8))
                     socket.outputStream.flush()
                 }
                 runCatching { socket.close() }

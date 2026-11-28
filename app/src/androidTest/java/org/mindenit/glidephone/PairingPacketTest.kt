@@ -20,6 +20,8 @@ class PairingPacketTest {
         val rejection = PairingPacket.response(false, 43)
         assertFalse(JSONObject(rejection).getJSONObject("body").has("timestamp"))
         assertEquals(PairingPacket.Message(false, null), PairingPacket.parse(rejection))
+        assertEquals(PairingPacket.Message(true, 1234, 5678), PairingPacket.parse(PairingPacket.request(1234, 42, 5678)))
+        assertEquals(PairingPacket.Message(true, null, 5678), PairingPacket.parse(PairingPacket.response(true, 43, 5678)))
     }
 
     @Test
@@ -27,6 +29,7 @@ class PairingPacketTest {
         assertNull(PairingPacket.parse("{}"))
         assertNull(PairingPacket.parse("""{"type":"kdeconnect.pair","body":{"pair":"true"}}"""))
         assertNull(PairingPacket.parse("""{"type":"kdeconnect.pair","body":{"pair":true,"timestamp":-1}}"""))
+        assertNull(PairingPacket.parse("""{"type":"kdeconnect.pair","body":{"pair":true,"glidePairId":-1}}"""))
         assertNull(PairingPacket.parse("x".repeat(IdentityPacket.MAX_BYTES + 1)))
     }
 }

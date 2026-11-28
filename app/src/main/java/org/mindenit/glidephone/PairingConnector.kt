@@ -39,6 +39,7 @@ internal class PairingConnector(context: Context, private val onEvent: (Event) -
         data class Connected(val id: String, val name: String) : Event
         data class Disconnected(val id: String) : Event
         data object Failed : Event
+        data object UpdateRequired : Event
         /** The set of reachable-but-unpaired devices changed. */
         data object PeersChanged : Event
         data class RingRequest(val name: String) : Event
@@ -158,9 +159,18 @@ internal class PairingConnector(context: Context, private val onEvent: (Event) -
     /** When the local clipboard last changed (ms); 0 = unknown, as in KDE Connect. */
     @Volatile private var lastClipboardTime = 0L
 
-    /** Like KDE Connect, announce ourselves again whenever the network changes. */
+    private val defaultNetwork = DefaultNetworkTracker<android.net.Network>()
+
+    private fun closeNetworkConnections() {
+        android.util.Log.i(LOG_TAG, "Default network changed; closing old links")
+        pending.values.forEach { runCatching { it.socket.close() } }
+        connections.values.forEach { runCatching { it.pending.socket.close() } }
+    }
+
+    /** Announce again on a new network; sockets from the old one cannot be reused. */
     private val networkCallback = object : android.net.ConnectivityManager.NetworkCallback() {
         override fun onAvailable(network: android.net.Network) {
+            if (defaultNetwork.available(network)) closeNetworkConnections()
             main.postDelayed({
                 if (!advertising.get()) return@postDelayed
                 broadcastNow()
@@ -175,6 +185,10 @@ internal class PairingConnector(context: Context, private val onEvent: (Event) -
                     }
                 }
             }, 2_000)
+        }
+
+        override fun onLost(network: android.net.Network) {
+            if (defaultNetwork.lost(network)) closeNetworkConnections()
         }
     }
 
@@ -261,6 +275,7 @@ internal class PairingConnector(context: Context, private val onEvent: (Event) -
             (app.getSystemService(Context.CONNECTIVITY_SERVICE) as? android.net.ConnectivityManager)
                 ?.unregisterNetworkCallback(networkCallback)
         }
+        defaultNetwork.clear()
         runCatching { mdns.stop() }
         runCatching { server?.close() }
         server = null
@@ -362,7 +377,8 @@ internal class PairingConnector(context: Context, private val onEvent: (Event) -
             val trusted = TrustedPeerStore(app)
             val handshake = IncomingHandshake.open(socket, identity, deviceName, null) { trusted.certificate(it, identity.id) }
             adopt(handshake, identity, trusted)
-        } catch (_: Exception) {
+        } catch (e: Exception) {
+            android.util.Log.i(LOG_TAG, "Incoming connection failed: ${e.javaClass.simpleName}: ${e.message}")
             runCatching { socket.close() }
         }
     }
@@ -409,7 +425,7 @@ internal class PairingConnector(context: Context, private val onEvent: (Event) -
                         val released = AtomicBoolean(false)
                         val release = { if (released.compareAndSet(false, true)) dialsInFlight.decrementAndGet() }
                         try {
-                            runCatching {
+                            try {
                                 val identity = LocalIdentity().loadOrCreate()
                                 val trusted = TrustedPeerStore(app)
                                 val handshake = IncomingHandshake.connect(peer, address, identity, deviceName) {
@@ -417,6 +433,8 @@ internal class PairingConnector(context: Context, private val onEvent: (Event) -
                                 }
                                 release()
                                 adopt(handshake, identity, trusted)
+                            } catch (e: Exception) {
+                                android.util.Log.i(LOG_TAG, "Connection to ${peer.id} failed: ${e.javaClass.simpleName}: ${e.message}")
                             }
                         } finally {
                             release()
@@ -479,6 +497,12 @@ internal class PairingConnector(context: Context, private val onEvent: (Event) -
             }
 
             if (!handshake.previouslyPinned) {
+                if ((handshake.peer.glideProtocol ?: 0) < 2) {
+                    android.util.Log.w(LOG_TAG, "Cannot pair ${handshake.peer.id}: desktop must be updated")
+                    if (outgoingIntents.remove(id) != null) emit(Event.UpdateRequired)
+                    handshake.socket.close()
+                    return
+                }
                 // Never let a duplicate link interrupt a verification the user is looking at.
                 if (pending[id]?.session?.isPairing == true) { handshake.socket.close(); return }
                 val session = PairingSession(handshake, identity, trusted)

@@ -40,6 +40,7 @@ internal class PairingSession(
         val socket = pending.socket
         val line = ByteArrayOutputStream()
         var state: PairingState? = null
+        var pairId: Long? = null
         var weInitiated = false
         var localProcessed = false
         var cancelledLocally = false
@@ -55,8 +56,10 @@ internal class PairingSession(
                     if (initiateRequested) {
                         initiateRequested = false
                         val timestamp = System.currentTimeMillis() / 1000
-                        write(PairingPacket.request(timestamp))
+                        pairId = if (explicitConfirmation) java.security.SecureRandom().nextLong().ushr(1) else null
+                        write(PairingPacket.request(timestamp, pairId = pairId))
                         state = newState(timestamp, now)
+                        android.util.Log.i("GlidePairing", "Pairing requested for ${pending.peer.id}")
                         weInitiated = true
                         localProcessed = false
                         showCode(state.verificationCode)
@@ -67,17 +70,22 @@ internal class PairingSession(
                     val selected = decision
                     if (!localProcessed && selected != null && current.status == PairingState.Status.WAITING) {
                         localProcessed = true
-                        if (selected) current.confirmLocally(now) else { cancelledLocally = true; current.reject() }
+                        if (selected) {
+                            current.confirmLocally(now)
+                            if (explicitConfirmation) write(PairingPacket.response(true, pairId = pairId))
+                        } else { cancelledLocally = true; current.reject() }
                     }
                     when (current.status) {
                         PairingState.Status.CONFIRMED -> break
                         PairingState.Status.REJECTED, PairingState.Status.EXPIRED -> {
+                            android.util.Log.i("GlidePairing", "Pairing ${current.status} for ${pending.peer.id}")
                             // Tell the peer only about our own refusal or a timeout: echoing its
                             // refusal back could cancel the new request it may already have sent.
                             if (cancelledLocally || current.status == PairingState.Status.EXPIRED) {
-                                runCatching { write(PairingPacket.response(false)) }
+                                runCatching { write(PairingPacket.response(false, pairId = pairId)) }
                             }
                             state = null
+                            pairId = null
                             weInitiated = false
                             initiateRequested = false
                             onAttemptEnded(cancelledLocally)
@@ -107,25 +115,38 @@ internal class PairingSession(
                     if (message.accepted && timestamp != null && !legacy &&
                         kotlin.math.abs(nowSeconds - timestamp) > MAX_CLOCK_SKEW_SECONDS) {
                         // Same guard as KDE Connect: a stale or future timestamp is refused.
-                        runCatching { write(PairingPacket.response(false)) }
+                        runCatching { write(PairingPacket.response(false, pairId = message.pairId)) }
                         onAttemptEnded(false)
-                    } else if (message.accepted && timestamp != null) {
-                        state = newState(timestamp, at).also { it.onPeerResponse(true, at) }
+                    } else if (message.accepted && timestamp != null && (!explicitConfirmation || message.pairId != null)) {
+                        pairId = message.pairId
+                        state = newState(timestamp, at).also {
+                            if (!explicitConfirmation) it.onPeerResponse(true, at)
+                        }
+                        android.util.Log.i("GlidePairing", "Pairing request received from ${pending.peer.id}")
                         weInitiated = false
                         localProcessed = false
                         decision = null
                         showCode(state.verificationCode)
                     }
-                } else {
+                } else if (explicitConfirmation && message.pairId != pairId) {
+                    android.util.Log.w("GlidePairing", "Ignored response for a different pairing attempt")
+                } else if (!explicitConfirmation || message.timestampSeconds == null || !message.accepted) {
                     active.onPeerResponse(message.accepted, at)
+                } else {
+                    android.util.Log.w("GlidePairing", "Ignored conflicting pairing request from ${pending.peer.id}")
                 }
             }
             val confirmed = state ?: throw IOException("Pairing state lost")
-            if (!weInitiated) write(PairingPacket.response(true))
+            if (!weInitiated && !explicitConfirmation) write(PairingPacket.response(true))
             trustedPeers.pin(pending.peer.id, identity, pending.certificate, confirmed)
+            android.util.Log.i("GlidePairing", "Pairing confirmed for ${pending.peer.id}")
             success = true
             return pending
         } catch (error: Exception) {
+            if (state?.status == PairingState.Status.CONFIRMED) {
+                android.util.Log.e("GlidePairing", "Failed to save pairing for ${pending.peer.id}", error)
+                runCatching { write(PairingPacket.response(false, pairId = pairId)) }
+            }
             if (error is IOException) throw error
             throw IOException("Pairing failed", error)
         } finally {
@@ -134,6 +155,7 @@ internal class PairingSession(
     }
 
     private val legacy = pending.peer.version < 8
+    private val explicitConfirmation = (pending.peer.glideProtocol ?: 0) >= 2
 
     private fun newState(timestamp: Long, now: Long) = PairingState(
         timestamp, now, identity.certificate.publicKey.encoded, pending.certificate.publicKey.encoded, legacy

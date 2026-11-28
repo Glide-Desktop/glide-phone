@@ -9,7 +9,6 @@ import android.os.Looper
 import java.net.DatagramPacket
 import java.net.DatagramSocket
 import java.net.InetSocketAddress
-import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
@@ -25,8 +24,18 @@ internal class NearbyDiscovery(context: Context, private val onUpdate: (Set<Stri
     private var nsdListener: NsdManager.DiscoveryListener? = null
     private var multicastLock: WifiManager.MulticastLock? = null
     private val services = mutableMapOf<String, NsdServiceInfo>()
-    private val candidates = ConcurrentHashMap<String, Candidate>()
+    private val candidates = DiscoveryCache<Candidate>(60_000)
     private val running = AtomicBoolean(false)
+    private val expireCandidates = object : Runnable {
+        override fun run() {
+            if (!running.get()) return
+            if (candidates.expire(android.os.SystemClock.elapsedRealtime())) {
+                android.util.Log.i("GlideDiscovery", "Expired stale discovery entries")
+                postUpdate(active = true, failed = false)
+            }
+            handler.postDelayed(this, 15_000)
+        }
+    }
     private var udpSocket: DatagramSocket? = null
     private var receiverThread: Thread? = null
     private var resolving = false
@@ -42,11 +51,13 @@ internal class NearbyDiscovery(context: Context, private val onUpdate: (Set<Stri
         val glide: Boolean = false,
     )
 
-    fun deviceName(id: String): String? = candidates[id]?.name
+    fun deviceName(id: String): String? = candidates.get(id)?.name
 
     @Volatile private var feedConnector: PairingConnector? = null
     private val udpFeed: (Candidate) -> Unit = { candidate ->
-        if (running.get() && candidates.put(candidate.id, candidate) != candidate) postUpdate(active = true, failed = false)
+        if (running.get() && candidates.put(candidate.id, candidate, android.os.SystemClock.elapsedRealtime())) {
+            postUpdate(active = true, failed = false)
+        }
     }
 
     fun start() {
@@ -54,6 +65,7 @@ internal class NearbyDiscovery(context: Context, private val onUpdate: (Set<Stri
         services.clear()
         candidates.clear()
         nameResolveTried.clear()
+        handler.postDelayed(expireCandidates, 15_000)
 
         try {
             multicastLock = wifi.createMulticastLock("glide-discovery").apply {
@@ -99,8 +111,7 @@ internal class NearbyDiscovery(context: Context, private val onUpdate: (Set<Stri
                             val host = packet.address.hostAddress ?: ""
                             val port = peer.tcpPort ?: 1716
                             val candidate = Candidate(peer.id, peer.name, host, port, peer.version, peer.isGlide)
-                            val prev = candidates.put(peer.id, candidate)
-                            if (prev != candidate) {
+                            if (candidates.put(peer.id, candidate, android.os.SystemClock.elapsedRealtime())) {
                                 postUpdate(active = true, failed = false)
                             }
                         }
@@ -127,7 +138,7 @@ internal class NearbyDiscovery(context: Context, private val onUpdate: (Set<Stri
             }
             override fun onServiceLost(serviceInfo: NsdServiceInfo) = post(this) {
                 services.remove(serviceInfo.serviceName)
-                if (!candidates.containsKey(serviceInfo.serviceName)) {
+                if (!candidates.contains(serviceInfo.serviceName)) {
                     postUpdate(active = true, failed = false)
                 }
             }
@@ -159,7 +170,7 @@ internal class NearbyDiscovery(context: Context, private val onUpdate: (Set<Stri
     /** Resolve discovered NSD services in the background so their names can be shown. */
     private fun resolveNames() {
         if (!running.get() || resolving) return
-        val next = services.keys.firstOrNull { !candidates.containsKey(it) && nameResolveTried.add(it) } ?: return
+        val next = services.keys.firstOrNull { !candidates.contains(it) && nameResolveTried.add(it) } ?: return
         resolve(next) { resolveNames() }
     }
 
@@ -167,7 +178,7 @@ internal class NearbyDiscovery(context: Context, private val onUpdate: (Set<Stri
 
     @Suppress("DEPRECATION")
     private fun resolve(id: String, attempt: Int, onResult: (Candidate?) -> Unit) {
-        val cached = candidates[id]
+        val cached = candidates.get(id)
         if (cached != null) {
             handler.post { onResult(cached) }
             return
@@ -219,7 +230,7 @@ internal class NearbyDiscovery(context: Context, private val onUpdate: (Set<Stri
                                 address.hostAddress.orEmpty(), serviceInfo.port, version)
                         } else null
                         if (candidate != null) {
-                            candidates[id] = candidate
+                            candidates.put(id, candidate, android.os.SystemClock.elapsedRealtime())
                             postUpdate(active = true, failed = false)
                         }
                         onResult(candidate)
@@ -234,6 +245,7 @@ internal class NearbyDiscovery(context: Context, private val onUpdate: (Set<Stri
 
     fun stop() {
         if (!running.getAndSet(false)) return
+        handler.removeCallbacks(expireCandidates)
         feedConnector?.removeUdpPeerListener(udpFeed)
         feedConnector = null
         runCatching { udpSocket?.close() }
@@ -263,7 +275,7 @@ internal class NearbyDiscovery(context: Context, private val onUpdate: (Set<Stri
         handler.post {
             if (active != running.get()) return@post
             // Only Glide Phone desktops are offered; plain KDE Connect peers are not.
-            onUpdate(candidates.filterValues { it.glide }.keys, active, failed)
+            onUpdate(candidates.values().filterValues { it.glide }.keys, active, failed)
         }
     }
 

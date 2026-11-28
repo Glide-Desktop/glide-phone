@@ -99,11 +99,14 @@ class LiveDesktopTest {
         assertEquals("glide-live-text", shared.getString("text"))
         val typed = awaitType(ProtocolPackets.TYPE_MOUSEPAD_REQUEST) { it.has("key") }
         assertEquals("ї", typed.getString("key"))
+        awaitType(ProtocolPackets.TYPE_HEARTBEAT)
+        send(ProtocolPackets.TYPE_HEARTBEAT, JSONObject())
 
         // Things the desktop shows; the script checks them over D-Bus afterwards.
         send(ProtocolPackets.TYPE_BATTERY, JSONObject().put("currentCharge", 42).put("isCharging", true).put("thresholdEvent", 0))
         send(ProtocolPackets.TYPE_CONNECTIVITY_REPORT,
             JSONObject().put("signalStrengths", JSONObject().put("1", JSONObject().put("networkType", "LTE").put("signalStrength", 3))))
+        send(ProtocolPackets.TYPE_SHARE_REQUEST, JSONObject().put("text", "glide-live-from-phone"))
         send(ProtocolPackets.TYPE_PING, JSONObject())
         Thread.sleep(1500)
         paired.socket.close()

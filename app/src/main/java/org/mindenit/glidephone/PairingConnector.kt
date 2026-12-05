@@ -715,6 +715,21 @@ internal class PairingConnector(context: Context, private val onEvent: (Event) -
         prefs.edit().putStringSet(deviceId, prefs.getStringSet(deviceId, emptySet()).orEmpty() + urls).apply()
     }
 
+    /** Links waiting for [deviceId] to connect. */
+    fun queuedUrls(deviceId: String): List<String> =
+        app.getSharedPreferences(QUEUED_URLS, Context.MODE_PRIVATE).getStringSet(deviceId, null).orEmpty().sorted()
+
+    /** Cancels one queued link. */
+    fun unqueueUrl(deviceId: String, url: String) {
+        val prefs = app.getSharedPreferences(QUEUED_URLS, Context.MODE_PRIVATE)
+        val left = prefs.getStringSet(deviceId, emptySet()).orEmpty() - url
+        prefs.edit().apply { if (left.isEmpty()) remove(deviceId) else putStringSet(deviceId, left) }.apply()
+    }
+
+    /** The address a connected or linked (not yet paired) device talks to us from. */
+    fun peerAddress(id: String): java.net.InetAddress? =
+        connections[id]?.pending?.socket?.inetAddress ?: pending[id]?.socket?.inetAddress
+
     private fun deliverQueuedUrls(deviceId: String) {
         val prefs = app.getSharedPreferences(QUEUED_URLS, Context.MODE_PRIVATE)
         val urls = prefs.getStringSet(deviceId, null) ?: return
@@ -837,11 +852,20 @@ internal class PairingConnector(context: Context, private val onEvent: (Event) -
     internal val clipboardSnapshot: String? get() = lastClipboardSeen
 
     /** Read the clipboard now (call while focused, e.g. from ClipboardFloatingActivity). */
-    fun pushClipboardNow(): Boolean = onLocalClipboardChanged(force = true)
+    fun pushClipboardNow(force: Boolean = true): Boolean = onLocalClipboardChanged(force)
 
     /** Returns whether the clipboard went to at least one device. */
     private fun onLocalClipboardChanged(force: Boolean = false): Boolean {
         val clip = runCatching { (app.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager)?.primaryClip }.getOrNull()
+        val item = runCatching { clip?.getItemAt(0) }.getOrNull()
+        val imageUri = item?.uri?.takeIf { item.text == null }
+        if (imageUri != null) {
+            val mime = runCatching { app.contentResolver.getType(imageUri) }.getOrNull() ?: clip?.description?.getMimeType(0)
+            if (ClipboardImage.extension(mime) != null) {
+                val sensitive = clip?.description?.extras?.getBoolean("android.content.extra.IS_SENSITIVE", false) == true
+                return pushClipboardImage(imageUri, mime!!, sensitive, force)
+            }
+        }
         val text = runCatching { clip?.getItemAt(0)?.coerceToText(app)?.toString() }.getOrNull()
         if (text.isNullOrEmpty()) return false
         // A manual send repeats the same content on purpose; automatic sync does not.
@@ -858,6 +882,77 @@ internal class PairingConnector(context: Context, private val onEvent: (Event) -
             return broadcastPacket(ProtocolPackets.clipboard(text))
         }
         return false
+    }
+
+    /** Hash of the last clipboard image sent or received, and of the last one received. */
+    @Volatile private var lastImageHash: String? = null
+    @Volatile private var receivedImageHash: String? = null
+
+    /** Sends a clipboard image to every Glide device that takes it; true if any will get it. */
+    private fun pushClipboardImage(uri: android.net.Uri, mime: String, sensitive: Boolean, force: Boolean): Boolean {
+        val preferences = SetupPreferences(app)
+        if (FeatureId.CLIPBOARD.key !in preferences.selectedFeatures() || (sensitive && preferences.skipSensitiveClipboard)) return false
+        val type = ProtocolPackets.TYPE_GLIDE_CLIPBOARD_IMAGE
+        val targets = connections.filterValues { connection ->
+            connection.pending.peer.isGlide && type in connection.pending.peer.incomingCapabilities &&
+                plugins.allowsSending(connection.pending.peer.id, type)
+        }.keys
+        if (targets.isEmpty()) return false
+        return try {
+            io.execute {
+                // The clipboard's read grant on the uri lasts while this clip stays primary.
+                val bytes = runCatching { app.contentResolver.openInputStream(uri)?.use { ClipboardImage.readCapped(it) } }.getOrNull()
+                if (bytes == null) {
+                    android.util.Log.i(LOG_TAG, "clipboard image unreadable or over ${ClipboardImage.MAX_BYTES} bytes; skipped")
+                    return@execute
+                }
+                val hash = ClipboardImage.hash(bytes)
+                // Never echo back what the computer just sent; automatic sync never repeats itself.
+                if (hash == receivedImageHash || (hash == lastImageHash && !force)) return@execute
+                lastImageHash = hash
+                lastClipboardSeen = null
+                lastClipboardTime = System.currentTimeMillis()
+                targets.forEach { id -> sendWithPayload(id, JSONObject(ProtocolPackets.clipboardImage(mime)), bytes, ICON_ACCEPT_TIMEOUT_MS) }
+            }
+            true
+        } catch (_: RejectedExecutionException) {
+            false
+        }
+    }
+
+    private fun receiveClipboardImage(peerId: String, body: JSONObject) {
+        val connection = connections[peerId]?.takeIf { it.pending.peer.isGlide } ?: return
+        val extension = ClipboardImage.extension(body.optString("mime")) ?: return
+        val port = body.optInt(ProtocolPackets.KEY_PAYLOAD_PORT, -1).takeIf { it > 0 } ?: return
+        val size = body.optLong(ProtocolPackets.KEY_PAYLOAD_SIZE, -1)
+        if (size !in 1L..ClipboardImage.MAX_BYTES) {
+            android.util.Log.i(LOG_TAG, "clipboard image of $size bytes skipped")
+            return
+        }
+        smallDownloads.execute {
+            val bytes = runCatching {
+                SharePayload.receiveBytes(LocalIdentity().loadOrCreate(), connection.pending.certificate,
+                    connection.pending.socket.inetAddress, port, size, ClipboardImage.MAX_BYTES)
+            }.getOrNull() ?: return@execute
+            val hash = ClipboardImage.hash(bytes)
+            if (hash == lastImageHash) return@execute
+            val uri = runCatching {
+                val dir = java.io.File(app.cacheDir, "clipboard").apply { mkdirs() }
+                dir.listFiles()?.forEach { it.delete() }
+                val file = java.io.File(dir, "clip.$extension").apply { writeBytes(bytes) }
+                androidx.core.content.FileProvider.getUriForFile(app, "${app.packageName}.files", file)
+            }.getOrNull() ?: return@execute
+            receivedImageHash = hash
+            lastImageHash = hash
+            lastClipboardSeen = null
+            lastClipboardTime = System.currentTimeMillis()
+            main.post {
+                runCatching {
+                    (app.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager)
+                        ?.setPrimaryClip(ClipData.newUri(app.contentResolver, "Glide Phone", uri))
+                }
+            }
+        }
     }
 
     // ---- Incoming packet handling ----
@@ -889,6 +984,7 @@ internal class PairingConnector(context: Context, private val onEvent: (Event) -
                     emit(Event.ClipboardReceived(content))
                 }
             }
+            ProtocolPackets.TYPE_GLIDE_CLIPBOARD_IMAGE -> if (FeatureId.CLIPBOARD.key in features) receiveClipboardImage(peerId, body)
             ProtocolPackets.TYPE_BATTERY -> {
                 val charge = body.optInt("currentCharge", -1)
                 if (charge in 0..100) emit(Event.PeerBattery(peerId, charge, body.optBoolean("isCharging", false)))
@@ -1085,7 +1181,7 @@ internal class PairingConnector(context: Context, private val onEvent: (Event) -
                         ) { got ->
                             TransferNotifications.throwIfCancelled(batch.notification)
                             val percent = if (size > 0) (got * 100 / size).toInt() else -1
-                            TransferNotifications.progress(app, batch.notification, false, name, filename, index, batch.total, percent)
+                            TransferNotifications.progress(app, batch.notification, false, name, filename, index, batch.total, percent, got, size)
                         }
                     }.getOrNull()
                     if (saved != null) { batch.received++; batch.last = saved.uri } else batch.failed++
@@ -1420,14 +1516,16 @@ internal class PairingConnector(context: Context, private val onEvent: (Event) -
     }
 
     fun sendPresenterSpecialKey(key: Int): Boolean = sendPacket(ProtocolPackets.presenterSpecialKey(key))
-    fun sendPresenterKey(key: String, ctrl: Boolean = false): Boolean = sendPacket(ProtocolPackets.presenterKey(key, ctrl))
+    fun sendPresenterKey(key: String, ctrl: Boolean = false, alt: Boolean = false): Boolean =
+        sendPacket(ProtocolPackets.presenterKey(key, ctrl, alt))
     fun sendPresenterMove(dx: Float, dy: Float): Boolean = sendPacket(ProtocolPackets.presenterMove(dx, dy))
     fun sendPresenterStop(): Boolean = sendPacket(ProtocolPackets.presenterStop())
 
     fun sendMouseMove(dx: Float, dy: Float): Boolean = sendPacket(ProtocolPackets.mouseMove(dx, dy))
     fun sendMouseClick(button: String): Boolean = sendPacket(ProtocolPackets.mouseClick(button))
     fun sendMouseScroll(dx: Float, dy: Float): Boolean = sendPacket(ProtocolPackets.mouseScroll(dx, dy))
-    fun sendSpecialKey(key: Int): Boolean = sendPacket(ProtocolPackets.presenterSpecialKey(key))
+    fun sendSpecialKey(key: Int, ctrl: Boolean = false, alt: Boolean = false): Boolean =
+        sendPacket(ProtocolPackets.presenterSpecialKey(key, ctrl, alt))
     fun sendSuperKey(): Boolean = sendPacket(ProtocolPackets.superKey())
 
     /** Types text on the computer one character at a time, as the desktop expects. */
@@ -1653,7 +1751,8 @@ internal class PairingConnector(context: Context, private val onEvent: (Event) -
                 val payload = SharePayload.serve(identity, connection.pending.certificate, file.input, file.size) { sent ->
                     TransferNotifications.throwIfCancelled(notification)
                     val percent = if (total > 0) ((sentBefore + sent) * 100 / total).toInt() else -1
-                    TransferNotifications.progress(app, notification, true, peer.name, file.name, index + 1, files.size, percent)
+                    TransferNotifications.progress(app, notification, true, peer.name, file.name, index + 1, files.size, percent,
+                        sentBefore + sent, total)
                 }
                 val packet = ProtocolPackets.shareFile(
                     file.name, file.size, payload.port, files.size, total, file.lastModified, open && files.size == 1

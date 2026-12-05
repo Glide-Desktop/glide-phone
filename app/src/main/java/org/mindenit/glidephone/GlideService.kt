@@ -78,14 +78,22 @@ class GlideService : Service() {
                 )
             }
             val devices = GlideHub.connectedDevices
-            val text = if (devices.isEmpty()) "Немає підключених пристроїв"
-            else "Підключено: " + devices.joinToString { it.name }
+            val ringing = GlideHub.isPhoneRinging
+            val text = when {
+                ringing -> GlideHub.ringingFrom?.let { "Телефон шукає «$it»" } ?: "Телефон шукають"
+                devices.isEmpty() -> "Немає підключених пристроїв"
+                else -> "Підключено: " + devices.joinToString { it.name }
+            }
             val open = PendingIntent.getActivity(
                 context, 0, Intent(context, MainActivity::class.java),
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
             val builder = NotificationCompat.Builder(context, CHANNEL_ID)
-                .setSmallIcon(android.R.drawable.stat_notify_sync_noanim)
+                .setSmallIcon(when {
+                    ringing -> R.drawable.ic_stat_glide_ring
+                    devices.isEmpty() -> R.drawable.ic_stat_glide_off
+                    else -> R.drawable.ic_stat_glide
+                })
                 .setContentTitle("Glide Phone")
                 .setContentText(text)
                 .setContentIntent(open)

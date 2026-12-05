@@ -21,6 +21,18 @@ class ProtocolPacketsTest {
     }
 
     @Test
+    fun modifiedSpecialKeyPacket() {
+        // Ctrl+Alt+Del: Delete (13) with both modifiers held, as glide-phone-desktop reads it.
+        val body = JSONObject(ProtocolPackets.presenterSpecialKey(ProtocolPackets.KEY_DELETE, ctrl = true, alt = true)).getJSONObject("body")
+        assertEquals(13, body.getInt("specialKey"))
+        assertTrue(body.getBoolean("ctrl"))
+        assertTrue(body.getBoolean("alt"))
+        val plain = JSONObject(ProtocolPackets.presenterSpecialKey(ProtocolPackets.KEY_DELETE)).getJSONObject("body")
+        assertFalse(plain.has("ctrl") || plain.has("alt"))
+        assertTrue(JSONObject(ProtocolPackets.presenterKey("t", alt = true)).getJSONObject("body").getBoolean("alt"))
+    }
+
+    @Test
     fun presenterKeyPacket() {
         val json = ProtocolPackets.presenterKey("+", ctrl = true)
         val packet = JSONObject(json)

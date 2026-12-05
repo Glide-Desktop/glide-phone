@@ -2,72 +2,64 @@ package org.mindenit.glidephone.ui.theme
 
 import androidx.compose.ui.graphics.Color
 
-// ---- Brand purple ramp (Material 3 "GlidePhone" scheme) ----
+// ---- Meridian tokens (ds/meridian/tokens.css), the same system Glide uses on the computer ----
 
-// Light scheme
-val Primary = Color(0xFF6042BA)
-val OnPrimary = Color(0xFFFFFFFF)
-val PrimaryContainer = Color(0xFFE7DEFB)
-val OnPrimaryContainer = Color(0xFF38258F)
+// Accent (blue ramp)
+val Blue0 = Color(0xFFD9E6FB)
+val Blue1 = Color(0xFFA7C8F6)
+val Blue2 = Color(0xFF5B9BEC)
+val Blue3 = Color(0xFF2F6FD0)
+val Blue4 = Color(0xFF1F56A8)
+val Blue5 = Color(0xFF163E79)
 
-val Secondary = Color(0xFF615B70)
-val OnSecondary = Color(0xFFFFFFFF)
-val SecondaryContainer = Color(0xFFE9DFF7)
-val OnSecondaryContainer = Color(0xFF38258F)
+// Light
+val WinBgLight = Color(0xFFF3F2EF)
+val BarBgLight = Color(0xFFFBFAF8)
+val CardBgLight = Color(0xFFFFFFFF)
+val SunkenBgLight = Color(0xFFE8E6E2)
+val Fg1Light = Color(0xFF1B1A17)
+val Fg2Light = Color(0xA81B1A17)  // fg-2: 66 %
+val Fg3Light = Color(0x701B1A17)  // fg-3: 44 %
+val LineLight = Color(0x1A1B1A17)
+val Line2Light = Color(0x2B1B1A17)
+val Fill1Light = Color(0x0D1B1A17)
+val Fill2Light = Color(0x171B1A17)
+val Fill3Light = Color(0x241B1A17)
+val OkLight = Color(0xFF1C7A4C)
+val OkSoftLight = Color(0xFFDCF0E5)
+val WarnLight = Color(0xFFA1690A)
+val WarnSoftLight = Color(0xFFF8ECD6)
+val DangerLight = Color(0xFFBF372C)
+val DangerSoftLight = Color(0xFFFAE3E0)
+val InverseBgLight = Color(0xFF26251F)
+val InverseFgLight = Color(0xFFF7F6F3)
+val TermBgLight = Color(0xFFF5F4F0)
+val TermFgLight = Color(0xFF1E241B)
+val TermAccentLight = Color(0xFF1E5BB8)
 
-val BackgroundLight = Color(0xFFFBF8FC)
-val OnBackgroundLight = Color(0xFF171424)
-val SurfaceLight = Color(0xFFFBF8FC)
-val OnSurfaceLight = Color(0xFF171424)
-val SurfaceVariantLight = Color(0xFFF1EAF8)
-val OnSurfaceVariantLight = Color(0xFF504B60)
-val OutlineLight = Color(0xFF7C7689)
-val OutlineVariantLight = Color(0xFFE2DAEC)
-
-// Dark scheme
-val PrimaryDark = Color(0xFFC8B6FF)
-val OnPrimaryDark = Color(0xFF2B1667)
-val PrimaryContainerDark = Color(0xFF4A32A0)
-val OnPrimaryContainerDark = Color(0xFFE7DEFB)
-
-val SecondaryDark = Color(0xFFCBC2DC)
-val OnSecondaryDark = Color(0xFF322D40)
-val SecondaryContainerDark = Color(0xFF423C52)
-val OnSecondaryContainerDark = Color(0xFFE9DFF7)
-
-val BackgroundDark = Color(0xFF131019)
-val OnBackgroundDark = Color(0xFFECE6F3)
-val SurfaceDark = Color(0xFF131019)
-val OnSurfaceDark = Color(0xFFECE6F3)
-val SurfaceVariantDark = Color(0xFF221E2C)
-val OnSurfaceVariantDark = Color(0xFFC9C2D6)
-val OutlineDark = Color(0xFF938D9F)
-val OutlineVariantDark = Color(0xFF342F3E)
-
-// ---- Extra semantic colors not covered by the Material scheme ----
-
-// Soft lavender fill used for cards, icon tiles and info blocks.
-val TonalLight = Color(0xFFECE4FA)
-val TonalDark = Color(0xFF241F31)
-
-// Hairline border for outlined rows / cards.
-val CardBorderLight = Color(0xFFE7E0EB)
-val CardBorderDark = Color(0xFF342F3E)
-
-// "Connected" status pill.
-val ConnectedContainerLight = Color(0xFFD7F5DD)
-val OnConnectedLight = Color(0xFF1B5E20)
-val ConnectedDotLight = Color(0xFF2E9B57)
-val ConnectedContainerDark = Color(0xFF20432A)
-val OnConnectedDark = Color(0xFF8FE3A6)
-val ConnectedDotDark = Color(0xFF4CC06E)
-
-// Alert (phone is ringing) surface.
-val AlertContainerLight = Color(0xFFFFE3E6)
-val OnAlertLight = Color(0xFFB3261E)
-val AlertContainerDark = Color(0xFF4A2224)
-val OnAlertDark = Color(0xFFFFB4AB)
-
-// Deep accent used for secondary text / illustration strokes.
-val DeepAccentLight = Color(0xFF38258F)
-val DeepAccentDark = Color(0xFFC8B6FF)
+// Dark
+val WinBgDark = Color(0xFF1C1B1E)
+val BarBgDark = Color(0xFF29282D)
+val CardBgDark = Color(0xFF29282D)
+val PopoverBgDark = Color(0xFF2F2E34)
+val SunkenBgDark = Color(0xFF121114)
+val Fg1Dark = Color(0xFFF2F0ED)
+val Fg2Dark = Color(0xADF2F0ED)
+val Fg3Dark = Color(0x75F2F0ED)
+val LineDark = Color(0x17FFFFFF)
+val Line2Dark = Color(0x26FFFFFF)
+val Fill1Dark = Color(0x12FFFFFF)
+val Fill2Dark = Color(0x1FFFFFFF)
+val Fill3Dark = Color(0x2EFFFFFF)
+val OkDark = Color(0xFF62D69B)
+val OkSoftDark = Color(0x2962D69B)
+val WarnDark = Color(0xFFE5B355)
+val WarnSoftDark = Color(0x29E5B355)
+val DangerDark = Color(0xFFF0796F)
+val DangerSoftDark = Color(0x29F0796F)
+val AccSoftDark = Color(0x335B9BEC)
+val InverseBgDark = Color(0xFFEDECE8)
+val InverseFgDark = Color(0xFF1B1A17)
+val TermBgDark = Color(0xFF131218)
+val TermFgDark = Color(0xFFCFE4CA)
+val TermAccentDark = Color(0xFF8FB8FF)

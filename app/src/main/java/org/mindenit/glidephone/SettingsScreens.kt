@@ -3,12 +3,22 @@ package org.mindenit.glidephone
 import android.Manifest
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.outlined.VolumeUp
+import androidx.compose.material.icons.outlined.Bolt
 import androidx.compose.material.icons.outlined.Delete
+import androidx.compose.material.icons.outlined.FlashlightOn
+import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.Notifications
+import androidx.compose.material.icons.outlined.Screenshot
+import androidx.compose.material.icons.outlined.Vibration
+import androidx.compose.material.icons.outlined.Folder
+import androidx.compose.material.icons.outlined.Keyboard
 import androidx.compose.material.icons.outlined.Lan
+import androidx.compose.material.icons.outlined.Mouse
+import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Wifi
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -18,9 +28,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import org.mindenit.glidephone.ui.theme.LocalGlideColors
+import org.mindenit.glidephone.ui.theme.ButtonShape
 
 /** Custom device addresses and trusted networks (KDE Connect CustomDevices / TrustedNetworks). */
 @Composable
@@ -40,13 +49,17 @@ internal fun NetworkDetail(connector: PairingConnector?) {
 
     Body("Додайте комп’ютери за адресою, якщо їх не видно автоматично (наприклад, через VPN чи іншу підмережу).")
     Spacer(Modifier.height(16.dp))
-    SectionLabel("Пристрої за адресою")
+    MicroLabel("Пристрої за адресою")
     Spacer(Modifier.height(8.dp))
-    custom.forEach { host ->
-        AddressRow(Icons.Outlined.Lan, host) {
-            custom = custom - host
-            settings.customDevices = custom
-            changed()
+    if (custom.isNotEmpty()) {
+        Group {
+            custom.forEach { host ->
+                AddressRow(Icons.Outlined.Lan, host) {
+                    custom = custom - host
+                    settings.customDevices = custom
+                    changed()
+                }
+            }
         }
         Spacer(Modifier.height(8.dp))
     }
@@ -57,11 +70,12 @@ internal fun NetworkDetail(connector: PairingConnector?) {
             label = { Text("IP-адреса або ім’я хоста") },
             singleLine = true,
             isError = draft.isNotEmpty() && !NetworkSettings.isValidHost(draft),
-            modifier = Modifier.weight(1f),
-            shape = RoundedCornerShape(14.dp)
+            modifier = Modifier.weight(1f)
         )
         Spacer(Modifier.width(8.dp))
         Button(
+            shape = ButtonShape,
+            modifier = Modifier.heightIn(min = 48.dp),
             onClick = {
                 custom = (custom + draft).distinct()
                 settings.customDevices = custom
@@ -72,13 +86,11 @@ internal fun NetworkDetail(connector: PairingConnector?) {
         ) { Text("Додати") }
     }
 
-    Spacer(Modifier.height(24.dp))
-    SectionLabel("Довірені мережі")
-    Spacer(Modifier.height(4.dp))
+    GroupLabel("Довірені мережі")
     Body("Поза довіреними мережами телефон не оголошує себе й приймає лише вже сполучені пристрої.")
     Spacer(Modifier.height(8.dp))
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Text("Дозволити всі мережі", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+    Group {
+      ListRow(null, "Дозволити всі мережі") {
         Switch(
             checked = allAllowed,
             onCheckedChange = { value ->
@@ -92,42 +104,35 @@ internal fun NetworkDetail(connector: PairingConnector?) {
             },
             modifier = Modifier.semantics { contentDescription = "Дозволити всі мережі" }
         )
-    }
-    if (!allAllowed) {
-        Spacer(Modifier.height(8.dp))
+      }
+      if (!allAllowed) {
         trusted.forEach { ssid ->
             AddressRow(Icons.Outlined.Wifi, ssid.trim('"')) {
                 trusted = trusted - ssid
                 settings.trustedNetworks = trusted
                 changed()
             }
-            Spacer(Modifier.height(8.dp))
         }
+      }
+    }
+    if (!allAllowed) {
+        Spacer(Modifier.height(8.dp))
         val current = settings.currentSsid()
         if (current != null && current !in trusted) {
-            OutlinedButton(onClick = {
+            OutlineButton("Додати поточну мережу ${current.trim('"')}", {
                 trusted = trusted + current
                 settings.trustedNetworks = trusted
                 changed()
-            }) { Text("Додати поточну мережу ${current.trim('"')}") }
+            }, Modifier.fillMaxWidth())
         } else if (current == null) {
-            Text("Поточну мережу Wi-Fi не визначено.", style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Caption("Поточну мережу Wi-Fi не визначено.", Modifier.padding(horizontal = 4.dp))
         }
     }
 }
 
 @Composable
 private fun AddressRow(icon: androidx.compose.ui.graphics.vector.ImageVector, label: String, onRemove: () -> Unit) {
-    Row(
-        Modifier.fillMaxWidth()
-            .border(1.dp, LocalGlideColors.current.cardBorder, RoundedCornerShape(16.dp))
-            .padding(horizontal = 14.dp, vertical = 6.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Icon(icon, null, tint = MaterialTheme.colorScheme.primary)
-        Spacer(Modifier.width(12.dp))
-        Text(label, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+    ListRow(icon, label, tone = Tone.NEUTRAL, singleLineTitle = true) {
         IconButton(onClick = onRemove) { Icon(Icons.Outlined.Delete, "Видалити $label") }
     }
 }
@@ -141,25 +146,11 @@ internal fun DevicePluginsDetail(connector: PairingConnector?, deviceId: String?
     }
     Body("Оберіть, які функції доступні цьому пристрою. Налаштування зберігаються окремо для кожного пристрою.")
     Spacer(Modifier.height(16.dp))
-    DevicePlugin.entries.forEach { plugin ->
-        var enabled by remember(deviceId, plugin) { mutableStateOf(connector.isPluginEnabled(deviceId, plugin)) }
-        Row(
-            Modifier.fillMaxWidth()
-                .border(1.dp, LocalGlideColors.current.cardBorder, RoundedCornerShape(16.dp))
-                .padding(horizontal = 14.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(Modifier.weight(1f)) {
-                Text(plugin.title, style = MaterialTheme.typography.titleMedium)
-                Text(plugin.description, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            Switch(
-                checked = enabled,
-                onCheckedChange = { connector.setPluginEnabled(deviceId, plugin, it); enabled = it },
-                modifier = Modifier.semantics { contentDescription = plugin.title }
-            )
+    Group {
+        DevicePlugin.entries.forEach { plugin ->
+            var enabled by remember(deviceId, plugin) { mutableStateOf(connector.isPluginEnabled(deviceId, plugin)) }
+            SwitchRow(plugin.title, plugin.description, enabled) { connector.setPluginEnabled(deviceId, plugin, it); enabled = it }
         }
-        Spacer(Modifier.height(8.dp))
     }
 }
 
@@ -168,16 +159,7 @@ internal fun DevicePluginsDetail(connector: PairingConnector?, deviceId: String?
 internal fun PhoneControlDetail(connector: PairingConnector? = null, deviceId: String? = null) {
     val context = LocalContext.current
     val prefs = remember { SetupPreferences(context) }
-    var refresh by remember { mutableStateOf(0) }
-    val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current
-    DisposableEffect(lifecycle) {
-        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
-            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) refresh++
-        }
-        lifecycle.lifecycle.addObserver(observer)
-        onDispose { lifecycle.lifecycle.removeObserver(observer) }
-    }
-    refresh // re-read service state after returning from system settings
+    val refresh = resumeTicks() // re-read service state after returning from system settings
     val accessibilityOn = GlideAccessibilityService.instance != null
     val imeEnabled = remember(refresh) {
         context.getSystemService(android.view.inputmethod.InputMethodManager::class.java)
@@ -187,58 +169,154 @@ internal fun PhoneControlDetail(connector: PairingConnector? = null, deviceId: S
 
     Body("Дозвольте підключеному комп’ютеру рухати вказівник, натискати й друкувати на цьому телефоні.")
     Spacer(Modifier.height(16.dp))
-    ServiceRow("Миша й клавіатура (спеціальні можливості)", accessibilityOn) {
-        context.startActivity(android.content.Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS)
-            .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+    GroupLabel("Введення")
+    Group {
+        ServiceRow(Icons.Outlined.Mouse, "Миша й жести", "Спеціальні можливості", accessibilityOn) {
+            context.startActivity(android.content.Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS)
+                .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+        }
+        ServiceRow(Icons.Outlined.Keyboard, "Клавіатура Glide Phone", "Метод введення", imeEnabled) {
+            context.startActivity(android.content.Intent(android.provider.Settings.ACTION_INPUT_METHOD_SETTINGS)
+                .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+        }
+        SwitchRow("Лише під час редагування", "Клавіатура Glide Phone друкує, тільки коли вона відкрита", editingOnly) {
+            prefs.remoteKeyboardEditingOnly = it
+            editingOnly = it
+            RemoteInput.keyboardAvailabilityChanged(context)
+        }
     }
-    Spacer(Modifier.height(8.dp))
-    ServiceRow("Клавіатура Glide Phone (метод введення)", imeEnabled) {
-        context.startActivity(android.content.Intent(android.provider.Settings.ACTION_INPUT_METHOD_SETTINGS)
-            .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+    GroupLabel("Дії телефону для комп’ютера")
+    PhoneActionsGrid()
+    if ((SftpSupport.supported && !SftpSupport.nativeFs) || android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
+        GroupLabel("Файли телефону")
     }
-    Spacer(Modifier.height(8.dp))
     if (SftpSupport.supported && !SftpSupport.nativeFs) {
         SftpFoldersSection(connector, deviceId)
     }
     if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
-        ServiceRow("Файли телефону для комп’ютера (SFTP)", remember(refresh) { SftpSupport.hasStorageAccess() }) {
-            context.startActivity(android.content.Intent(android.provider.Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
-                android.net.Uri.parse("package:${context.packageName}")).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+        Group {
+            ServiceRow(Icons.Outlined.Folder, "Файли телефону для комп’ютера (SFTP)", "Доступ до всіх файлів",
+                remember(refresh) { SftpSupport.hasStorageAccess() }) {
+                context.startActivity(android.content.Intent(android.provider.Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                    android.net.Uri.parse("package:${context.packageName}")).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+            }
         }
-    }
-    Spacer(Modifier.height(16.dp))
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f)) {
-            Text("Лише під час редагування", style = MaterialTheme.typography.titleMedium)
-            Text("Клавіатура Glide Phone друкує, тільки коли вона відкрита", style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-        Switch(
-            checked = editingOnly,
-            onCheckedChange = {
-                prefs.remoteKeyboardEditingOnly = it
-                editingOnly = it
-                RemoteInput.keyboardAvailabilityChanged(context)
-            },
-            modifier = Modifier.semantics { contentDescription = "Лише під час редагування" }
-        )
     }
 }
 
+/** Counts ON_RESUME, so state read from the system is re-read after its settings screens. */
 @Composable
-private fun ServiceRow(title: String, enabled: Boolean, onOpen: () -> Unit) {
-    Row(
-        Modifier.fillMaxWidth()
-            .border(1.dp, LocalGlideColors.current.cardBorder, RoundedCornerShape(16.dp))
-            .padding(horizontal = 14.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Column(Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.titleMedium)
-            Text(if (enabled) "Увімкнено" else "Вимкнено", style = MaterialTheme.typography.bodyMedium,
-                color = if (enabled) LocalGlideColors.current.connectedDot else MaterialTheme.colorScheme.onSurfaceVariant)
+internal fun resumeTicks(): Int {
+    var ticks by remember { mutableIntStateOf(0) }
+    val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    DisposableEffect(lifecycle) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) ticks++
         }
-        TextButton(onClick = onOpen) { Text("Налаштувати") }
+        lifecycle.lifecycle.addObserver(observer)
+        onDispose { lifecycle.lifecycle.removeObserver(observer) }
+    }
+    return ticks
+}
+
+/** The actions [PhoneActions] offers the computer; tapping one runs it here to try it. */
+@Composable
+private fun PhoneActionsGrid() {
+    val context = LocalContext.current
+    val tiles = PhoneActions.keys.map { key ->
+        val (icon, label) = when (key) {
+            "lock" -> Icons.Outlined.Lock to "Заблокувати"
+            "screenshot" -> Icons.Outlined.Screenshot to "Знімок екрана"
+            "notifications" -> Icons.Outlined.Notifications to "Сповіщення"
+            "torch" -> Icons.Outlined.FlashlightOn to "Ліхтарик"
+            "vibrate" -> Icons.Outlined.Vibration to "Вібрація"
+            "sound" -> Icons.AutoMirrored.Outlined.VolumeUp to "Звук дзвінка"
+            else -> Icons.Outlined.Bolt to key
+        }
+        Triple(icon, label) {
+            if (!PhoneActions.run(context, key)) {
+                val why = if (key in setOf("lock", "screenshot", "notifications")) "Увімкніть «Миша й жести» в спеціальних можливостях"
+                    else "Телефон не підтримує цю дію"
+                android.widget.Toast.makeText(context, why, android.widget.Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+    TileGrid(3, tiles)
+    Spacer(Modifier.height(8.dp))
+    Caption("Комп’ютер бачить ці дії як команди телефону. Торкніться, щоб спробувати тут.", Modifier.padding(horizontal = 4.dp))
+}
+
+/** Launcher apps other than this one (label by package), the list notifications are chosen from. */
+internal suspend fun launcherApps(context: android.content.Context): List<Pair<String, String>> =
+    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+        val pm = context.packageManager
+        val launcher = android.content.Intent(android.content.Intent.ACTION_MAIN).addCategory(android.content.Intent.CATEGORY_LAUNCHER)
+        @Suppress("DEPRECATION")
+        pm.queryIntentActivities(launcher, 0)
+            .map { it.activityInfo.packageName to it.loadLabel(pm).toString() }
+            .distinctBy { it.first }
+            .filter { it.first != context.packageName }
+            .sortedBy { it.second.lowercase() }
+    }
+
+/** Everything the computer receives from the phone, in one place (Sharing in the design). */
+@Composable
+internal fun SharingDetail(
+    connector: PairingConnector,
+    selectedFeatures: Set<String>,
+    onFeatureChange: (String, Boolean) -> Unit,
+    onDetail: (Detail) -> Unit,
+    onAdvanced: () -> Unit
+) {
+    val context = LocalContext.current
+    val prefs = remember { SetupPreferences(context) }
+    val filter = remember { NotificationFilter(context) }
+    val apps by produceState(initialValue = emptyList<Pair<String, String>>()) { value = launcherApps(context) }
+    var locked by remember { mutableStateOf(filter.alertOnlyWhenLocked) }
+    var skipSensitive by remember { mutableStateOf(prefs.skipSensitiveClipboard) }
+    val refresh = resumeTicks()
+    val telephony = remember(refresh) {
+        androidx.core.content.ContextCompat.checkSelfPermission(context, Manifest.permission.READ_PHONE_STATE) ==
+            android.content.pm.PackageManager.PERMISSION_GRANTED
+    }
+    LaunchedEffect(telephony) { if (telephony) connector.refreshTelephony() }
+
+    GroupLabel("Сповіщення")
+    Group {
+        SwitchRow("Надсилати сповіщення", "Відповіді й дії працюють з комп’ютера", FeatureId.NOTIFICATIONS.key in selectedFeatures) {
+            onFeatureChange(FeatureId.NOTIFICATIONS.key, it)
+        }
+        val enabled = apps.count { filter.isEnabled(it.first) }
+        ListRow(null, "Програми", if (apps.isEmpty()) "Пошук і вибір" else "$enabled з ${apps.size} · пошук і вибір",
+            onClick = { onDetail(Detail.NOTIFICATIONS) }) {
+            Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, tint = org.mindenit.glidephone.ui.theme.LocalGlideColors.current.fgMuted)
+        }
+        SwitchRow("Лише коли телефон заблоковано", "Інакше сповіщення надходять без звуку", locked) {
+            filter.alertOnlyWhenLocked = it; locked = it
+        }
+    }
+    GroupLabel("Буфер і знімки")
+    Group {
+        SwitchRow("Не надсилати паролі", "Пропускати вміст, позначений як конфіденційний", skipSensitive) {
+            prefs.skipSensitiveClipboard = it; skipSensitive = it
+        }
+        ScreenshotsRow()
+    }
+    GroupLabel("Телефон і контакти")
+    Group {
+        ListRow(null, "Дзвінки та SMS", if (telephony) "Доступ надано" else "Потрібен дозвіл Android",
+            tone = if (telephony) Tone.OK else Tone.WARN) {
+            if (!telephony) SmallButton("Дозволити", tonal = true, onClick = onAdvanced)
+        }
+    }
+    Spacer(Modifier.height(8.dp))
+    SyncPrivacySection()
+}
+
+@Composable
+private fun ServiceRow(icon: androidx.compose.ui.graphics.vector.ImageVector, title: String, kind: String, enabled: Boolean, onOpen: () -> Unit) {
+    ListRow(icon, title, "$kind · " + if (enabled) "увімкнено" else "вимкнено", tone = if (enabled) Tone.OK else Tone.WARN) {
+        SmallButton("Налаштувати", tonal = !enabled, onClick = onOpen)
     }
 }
 
@@ -250,37 +328,28 @@ internal fun NotificationFilterSection() {
     var version by remember { mutableStateOf(0) }
     var query by rememberSaveable { mutableStateOf("") }
     var expanded by rememberSaveable { mutableStateOf<String?>(null) }
-    val apps by produceState(initialValue = emptyList<Pair<String, String>>()) {
-        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-            val pm = context.packageManager
-            val launcher = android.content.Intent(android.content.Intent.ACTION_MAIN).addCategory(android.content.Intent.CATEGORY_LAUNCHER)
-            @Suppress("DEPRECATION")
-            pm.queryIntentActivities(launcher, 0)
-                .map { it.activityInfo.packageName to it.loadLabel(pm).toString() }
-                .distinctBy { it.first }
-                .filter { it.first != context.packageName }
-                .sortedBy { it.second.lowercase() }
-        }
-    }
+    val apps by produceState(initialValue = emptyList<Pair<String, String>>()) { value = launcherApps(context) }
     version // recompose after changes
     var locked by remember { mutableStateOf(filter.alertOnlyWhenLocked) }
-    SwitchRow("Сповіщати лише коли телефон заблоковано", "Інакше сповіщення надходять без звуку", locked) {
-        filter.alertOnlyWhenLocked = it; locked = it
+    Group {
+        SwitchRow("Сповіщати лише коли телефон заблоковано", "Інакше сповіщення надходять без звуку", locked) {
+            filter.alertOnlyWhenLocked = it; locked = it
+        }
+        val counter = if (apps.isEmpty()) "" else " · ${apps.count { filter.isEnabled(it.first) }} з ${apps.size}"
+        SwitchRow("Усі програми", "Надсилати сповіщення з усіх програм$counter", filter.allEnabled) {
+            filter.allEnabled = it; version++
+        }
     }
-    Spacer(Modifier.height(8.dp))
-    SwitchRow("Усі програми", "Надсилати сповіщення з усіх програм", filter.allEnabled) {
-        filter.allEnabled = it; version++
-    }
-    Spacer(Modifier.height(8.dp))
-    OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("Пошук програми") })
+    Spacer(Modifier.height(12.dp))
+    OutlinedTextField(query, { query = it }, Modifier.fillMaxWidth(), singleLine = true, label = { Text("Пошук програми") },
+        leadingIcon = { Icon(Icons.Outlined.Search, null) })
     Spacer(Modifier.height(8.dp))
     val shown = apps.filter { query.isBlank() || it.second.contains(query, ignoreCase = true) || it.first.contains(query, ignoreCase = true) }
-    shown.take(200).forEach { (pkg, label) ->
-        Column(Modifier.fillMaxWidth()) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                TextButton(onClick = { expanded = if (expanded == pkg) null else pkg }, modifier = Modifier.weight(1f)) {
-                    Text(label, Modifier.fillMaxWidth(), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
+    if (shown.isEmpty()) return
+    Group {
+        shown.take(200).forEach { (pkg, label) ->
+            ListRow(null, label, if (expanded == pkg) "Сховати параметри" else "Параметри приватності", singleLineTitle = true,
+                onClick = { expanded = if (expanded == pkg) null else pkg }) {
                 Switch(
                     checked = filter.isEnabled(pkg),
                     onCheckedChange = { filter.setEnabled(pkg, it); version++ },
@@ -306,8 +375,10 @@ internal fun SyncPrivacySection() {
     val prefs = remember { SetupPreferences(context) }
     var contacts by remember { mutableStateOf(prefs.contactsAccepted) }
     var asking by remember { mutableStateOf(false) }
-    SwitchRow("Передавати контакти", "Комп’ютер зможе бачити вашу адресну книгу", contacts) {
-        if (it) asking = true else { prefs.contactsAccepted = false; contacts = false }
+    Group {
+        SwitchRow("Передавати контакти", "Комп’ютер зможе бачити вашу адресну книгу", contacts) {
+            if (it) asking = true else { prefs.contactsAccepted = false; contacts = false }
+        }
     }
     if (asking) {
         AlertDialog(
@@ -318,10 +389,8 @@ internal fun SyncPrivacySection() {
             dismissButton = { TextButton(onClick = { asking = false }) { Text("Скасувати") } }
         )
     }
-    Spacer(Modifier.height(16.dp))
-    Text("Заблоковані номери", style = MaterialTheme.typography.titleMedium)
-    Text("Дзвінки з цих номерів не показуються на комп’ютері, по одному в рядку",
-        style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    GroupLabel("Заблоковані номери")
+    Caption("Дзвінки з цих номерів не показуються на комп’ютері, по одному в рядку", Modifier.padding(horizontal = 4.dp))
     Spacer(Modifier.height(8.dp))
     var blocked by remember { mutableStateOf(TelephonyReporter.blockedNumbers(context).joinToString("\n")) }
     OutlinedTextField(
@@ -334,13 +403,34 @@ internal fun SyncPrivacySection() {
 }
 
 @Composable
-private fun SwitchRow(title: String, subtitle: String, checked: Boolean, onChange: (Boolean) -> Unit) {
-    Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.titleMedium)
-            Text(subtitle, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
+internal fun SwitchRow(title: String, subtitle: String?, checked: Boolean, onChange: (Boolean) -> Unit) {
+    ListRow(null, title, subtitle) {
         Switch(checked = checked, onCheckedChange = onChange, modifier = Modifier.semantics { contentDescription = title })
+    }
+}
+
+/** A row whose value is picked from a menu (Meridian list row with a trailing value). */
+@Composable
+internal fun ChoiceRow(title: String, options: Map<String, String>, selected: String, onSelect: (String) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    ListRow(null, title) {
+        Box {
+            SmallButton(options[selected] ?: selected) { open = true }
+            DropdownMenu(open, { open = false }) {
+                options.forEach { (key, label) ->
+                    DropdownMenuItem(text = { Text(label) }, onClick = { onSelect(key); open = false })
+                }
+            }
+        }
+    }
+}
+
+/** A labelled slider as a list row. */
+@Composable
+internal fun SliderRow(label: String, value: Float, range: ClosedFloatingPointRange<Float>, onChange: (Float) -> Unit, onDone: () -> Unit = {}) {
+    Column(Modifier.fillMaxWidth().rowSurface().padding(horizontal = 16.dp, vertical = 10.dp)) {
+        Text(label, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
+        Slider(value, onChange, onValueChangeFinished = onDone, valueRange = range, modifier = Modifier.semantics { contentDescription = label })
     }
 }
 
@@ -351,6 +441,9 @@ internal fun MediaNotificationSettings() {
     val prefs = remember { SetupPreferences(context) }
     var shown by remember { mutableStateOf(prefs.mprisNotification) }
     var volumeKeys by remember { mutableStateOf(prefs.mprisVolumeKeys) }
+    var keepWatching by remember { mutableStateOf(prefs.mprisKeepWatching) }
+    var seek by remember { mutableStateOf(prefs.mprisSeekMicros) }
+    Group {
     SwitchRow("Сповіщення з керуванням", "Кнопки плеєра в шторці й на екрані блокування", shown) {
         prefs.mprisNotification = it; shown = it
         RemoteMediaNotification.update(context)
@@ -359,22 +452,13 @@ internal fun MediaNotificationSettings() {
         prefs.mprisVolumeKeys = it; volumeKeys = it
         RemoteMediaNotification.update(context)
     }
-    var keepWatching by remember { mutableStateOf(prefs.mprisKeepWatching) }
     SwitchRow("Продовжувати перегляд на телефоні", "Коли відео з браузера зупиняється на комп’ютері", keepWatching) {
         prefs.mprisKeepWatching = it; keepWatching = it
     }
-    var seek by remember { mutableStateOf(prefs.mprisSeekMicros) }
-    var open by remember { mutableStateOf(false) }
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Text("Крок перемотування", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
-        Box {
-            TextButton(onClick = { open = true }) { Text(seekLabel(seek)) }
-            DropdownMenu(open, { open = false }) {
-                listOf(10_000_000L, 20_000_000L, 30_000_000L, 60_000_000L, 120_000_000L).forEach { value ->
-                    DropdownMenuItem(text = { Text(seekLabel(value)) }, onClick = { prefs.mprisSeekMicros = value; seek = value; open = false })
-                }
-            }
-        }
+    val steps = listOf(10_000_000L, 20_000_000L, 30_000_000L, 60_000_000L, 120_000_000L)
+    ChoiceRow("Крок перемотування", steps.associate { it.toString() to seekLabel(it) }, seek.toString()) {
+        prefs.mprisSeekMicros = it.toLong(); seek = it.toLong()
+    }
     }
 }
 
@@ -424,11 +508,14 @@ internal fun PresenterVolumeKeys(connector: PairingConnector?) {
         }
     }
     Spacer(Modifier.height(12.dp))
-    SwitchRow("Кнопки гучності гортають слайди", if (offScreen) "Працює й з вимкненим екраном" else "Поки цей екран відкрито", volumeKeys) {
-        prefs.presenterVolumeKeys = it; volumeKeys = it
+    Group {
+        SwitchRow("Кнопки гучності гортають слайди", if (offScreen) "Працює й з вимкненим екраном" else "Поки цей екран відкрито", volumeKeys) {
+            prefs.presenterVolumeKeys = it; volumeKeys = it
+        }
+        SliderRow("Чутливість указки: ${sensitivity.toInt()}", sensitivity, 0f..100f, { sensitivity = it }) {
+            prefs.presenterSensitivity = sensitivity.toInt()
+        }
     }
-    Text("Чутливість указки: ${sensitivity.toInt()}", style = MaterialTheme.typography.bodyMedium)
-    Slider(sensitivity, { sensitivity = it }, onValueChangeFinished = { prefs.presenterSensitivity = sensitivity.toInt() }, valueRange = 0f..100f)
 }
 
 private fun seekLabel(micros: Long): String {
@@ -456,7 +543,10 @@ internal fun ShareSettingsSection() {
     val label = destination?.let { android.net.Uri.parse(it) }?.let { uri ->
         runCatching { android.provider.DocumentsContract.getTreeDocumentId(uri).substringAfter(':').ifEmpty { "/" } }.getOrNull()
     }
-    SwitchRow("Власна папка для файлів", label?.let { "Папка: $it" } ?: "Файли зберігаються в «Завантаження»", destination != null) { on ->
+    Group {
+    ListRow(null, "Власна папка для файлів", label?.let { "Папка: $it" } ?: "Файли зберігаються в «Завантаження»") {
+        if (destination != null) SmallButton("Змінити") { picker.launch(null) }
+        Switch(checked = destination != null, modifier = Modifier.semantics { contentDescription = "Власна папка для файлів" }, onCheckedChange = { on ->
         if (on) picker.launch(null) else {
             destination?.let { old ->
                 runCatching {
@@ -467,11 +557,20 @@ internal fun ShareSettingsSection() {
             prefs.shareDestination = null
             destination = null
         }
+        })
     }
-    if (destination != null) TextButton(onClick = { picker.launch(null) }) { Text("Змінити папку") }
     SwitchRow("Звук після передавання", "Сповіщати звуком і вібрацією, коли файл отримано чи надіслано", alert) {
         prefs.shareAlert = it; alert = it
     }
+    ScreenshotsRow()
+    }
+}
+
+/** Glide-only: new screenshots go to the computer (asks for photo access first). */
+@Composable
+internal fun ScreenshotsRow() {
+    val context = LocalContext.current
+    val prefs = remember { SetupPreferences(context) }
     var screenshots by remember { mutableStateOf(prefs.sendScreenshots && ScreenshotSync.hasPermission(context)) }
     val askPhotos = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         prefs.sendScreenshots = granted
@@ -496,23 +595,14 @@ internal fun DigitizerSettings() {
     val prefs = remember { SetupPreferences(context) }
     var hidden by remember { mutableStateOf(prefs.digitizerHideDrawButton) }
     var side by remember { mutableStateOf(prefs.digitizerDrawButtonSide) }
-    SwitchRow("Сховати кнопку малювання", "Пальцем тоді лише рухається вказівник", hidden) {
-        prefs.digitizerHideDrawButton = it; hidden = it
-    }
-    if (!hidden) {
-        val sides = linkedMapOf("top_left" to "Вгорі ліворуч", "top_right" to "Вгорі праворуч",
-            "bottom_left" to "Внизу ліворуч", "bottom_right" to "Внизу праворуч")
-        var open by remember { mutableStateOf(false) }
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text("Розташування кнопки", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
-            Box {
-                TextButton(onClick = { open = true }) { Text(sides[side] ?: side) }
-                DropdownMenu(open, { open = false }) {
-                    sides.forEach { (key, label) ->
-                        DropdownMenuItem(text = { Text(label) }, onClick = { prefs.digitizerDrawButtonSide = key; side = key; open = false })
-                    }
-                }
-            }
+    Group {
+        SwitchRow("Сховати кнопку малювання", "Пальцем тоді лише рухається вказівник", hidden) {
+            prefs.digitizerHideDrawButton = it; hidden = it
+        }
+        if (!hidden) {
+            val sides = linkedMapOf("top_left" to "Вгорі ліворуч", "top_right" to "Вгорі праворуч",
+                "bottom_left" to "Внизу ліворуч", "bottom_right" to "Внизу праворуч")
+            ChoiceRow("Розташування кнопки", sides, side) { prefs.digitizerDrawButtonSide = it; side = it }
         }
     }
 }
@@ -523,7 +613,7 @@ internal fun DigitizerSettings() {
 internal fun SftpFoldersSection(connector: PairingConnector?, deviceId: String?) {
     val context = LocalContext.current
     if (deviceId == null) {
-        Text("Підключіть комп’ютер, щоб вибрати папки для нього", style = MaterialTheme.typography.bodyMedium)
+        Caption("Підключіть комп’ютер, щоб вибрати папки для нього", Modifier.padding(horizontal = 4.dp))
         return
     }
     var folders by remember(deviceId) { mutableStateOf(SftpStorageList.get(context, deviceId)) }
@@ -548,64 +638,39 @@ internal fun SftpFoldersSection(connector: PairingConnector?, deviceId: String?)
             save(folders + SftpStorage(unique, uri))
         }
     }
-    Text("Папки для комп’ютера (SFTP)", style = MaterialTheme.typography.titleMedium)
-    Text("На цій версії Android комп’ютер бачить лише вибрані папки", style = MaterialTheme.typography.bodyMedium,
-        color = MaterialTheme.colorScheme.onSurfaceVariant)
-    folders.forEach { folder ->
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text(folder.displayName, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-            IconButton(onClick = {
-                runCatching {
-                    context.contentResolver.releasePersistableUriPermission(folder.uri,
-                        android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION or android.content.Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
-                }
-                save(folders - folder)
-            }) { Icon(androidx.compose.material.icons.Icons.Outlined.Delete, "Прибрати ${folder.displayName}") }
+    Group {
+        ListRow(null, "Папки для комп’ютера (SFTP)", "На цій версії Android комп’ютер бачить лише вибрані папки") {
+            SmallButton("Додати папку", tonal = true) { picker.launch(null) }
+        }
+        folders.forEach { folder ->
+            ListRow(Icons.Outlined.Folder, folder.displayName, tone = Tone.NEUTRAL, singleLineTitle = true) {
+                IconButton(onClick = {
+                    runCatching {
+                        context.contentResolver.releasePersistableUriPermission(folder.uri,
+                            android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION or android.content.Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+                    }
+                    save(folders - folder)
+                }) { Icon(Icons.Outlined.Delete, "Прибрати ${folder.displayName}") }
+            }
         }
     }
-    TextButton(onClick = { picker.launch(null) }) { Text("Додати папку") }
     Spacer(Modifier.height(8.dp))
 }
 
 
-/** SettingsFragment: theme and the persistent notification. */
+/** The persistent notification (setting_persistent_notification). The theme lives on the Settings tab. */
 @Composable
-internal fun AppSettingsSection() {
+internal fun PersistentNotificationRow() {
     val context = LocalContext.current
-    val current = org.mindenit.glidephone.ui.theme.AppTheme.current(context)
-    val themes = linkedMapOf(
-        org.mindenit.glidephone.ui.theme.AppTheme.SYSTEM to "Як у системі",
-        org.mindenit.glidephone.ui.theme.AppTheme.LIGHT to "Світла",
-        org.mindenit.glidephone.ui.theme.AppTheme.DARK to "Темна",
-    )
-    var open by remember { mutableStateOf(false) }
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Text("Тема", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
-        Box {
-            TextButton(onClick = { open = true }) { Text(themes[current] ?: current) }
-            DropdownMenu(open, { open = false }) {
-                themes.forEach { (key, label) ->
-                    DropdownMenuItem(text = { Text(label) }, onClick = {
-                        org.mindenit.glidephone.ui.theme.AppTheme.set(context, key); open = false
-                    })
-                }
-            }
-        }
-    }
     if (android.os.Build.VERSION.SDK_INT >= 26) {
         // setting_persistent_notification_oreo: Android controls it per channel.
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text("Постійне сповіщення", style = MaterialTheme.typography.titleMedium)
-                Text("Можна приховати в налаштуваннях каналу", style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            TextButton(onClick = {
+        ListRow(null, "Постійне сповіщення", "Можна приховати в налаштуваннях каналу") {
+            SmallButton("Відкрити") {
                 context.startActivity(android.content.Intent(android.provider.Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
                     .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, context.packageName)
                     .putExtra(android.provider.Settings.EXTRA_CHANNEL_ID, GlideService.CHANNEL_ID)
                     .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
-            }) { Text("Відкрити") }
+            }
         }
     } else {
         val prefs = remember { SetupPreferences(context) }

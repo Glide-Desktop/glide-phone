@@ -13,6 +13,7 @@ import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.After
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -63,10 +64,12 @@ class SetupFlowTest {
     fun navigationSwitchesBetweenTopLevelScreens() {
         preferences.edit().putBoolean("completed", true).commit()
         ActivityScenario.launch(MainActivity::class.java).use {
-            compose.onNodeWithText("Пристрої").performClick()
-            compose.onNodeWithText("Поки що немає пристроїв").assertExists()
-            compose.onNodeWithText("Я").performClick()
-            compose.onNodeWithText("Інформація про пристрій").assertExists()
+            compose.onNodeWithText("Керування").performClick()
+            compose.onNodeWithText("Тачпад і клавіатура").assertExists()
+            compose.onNodeWithText("Файли").performClick()
+            compose.onNodeWithText("Надіслати файли").assertExists()
+            compose.onNodeWithText("Налаштування").performClick()
+            compose.onNodeWithText("Можливості").assertExists()
             compose.onNodeWithText("Головна").performClick()
             compose.onNodeWithText("Немає підключених пристроїв").assertExists()
         }
@@ -76,8 +79,8 @@ class SetupFlowTest {
     fun deviceNameCanBeChangedAndSurvivesRecreation() {
         preferences.edit().putBoolean("completed", true).commit()
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
-            compose.onNodeWithText("Я").performClick()
-            compose.onNodeWithText("Назва пристрою").performClick()
+            compose.onNodeWithText("Налаштування").performClick()
+            compose.onNodeWithText("Назва пристрою", substring = true).performClick()
             compose.onNodeWithText("Назва").performTextClearance()
             compose.onNodeWithText("Назва").performTextInput("Мій Glide")
             compose.onNodeWithText("Зберегти").performClick()
@@ -90,11 +93,30 @@ class SetupFlowTest {
     }
 
     @Test
+    fun filesTabShowsTransferProgressAndCancels() {
+        preferences.edit().putBoolean("completed", true).commit()
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val id = TransferNotifications.newId()
+        TransferNotifications.progress(context, id, false, "Ноутбук", "Звіт.pdf", 1, 1, 64, 3_100_000, 4_800_000)
+        try {
+            ActivityScenario.launch(MainActivity::class.java).use {
+                compose.onNodeWithText("Файли").performClick()
+                compose.onNodeWithText("З «Ноутбук» · 3,1 з 4,8 МБ").performScrollTo().assertExists()
+                compose.onNodeWithContentDescription("Скасувати передавання «Звіт.pdf»").performClick()
+                assertTrue(TransferNotifications.isCancelled(id))
+            }
+        } finally {
+            TransferNotifications.finished(context, id, false, "Ноутбук", 1, 0)
+            TransferNotifications.clearFinished()
+        }
+    }
+
+    @Test
     fun homeDoesNotOfferDeviceActionsWhenDisconnected() {
         preferences.edit().putBoolean("completed", true).commit()
         ActivityScenario.launch(MainActivity::class.java).use {
             compose.onNodeWithText("Немає підключених пристроїв").assertExists()
-            compose.onNodeWithText("Файли").assertDoesNotExist()
+            compose.onNodeWithText("Надіслати файл").assertDoesNotExist()
             compose.onNodeWithText("Мої пристрої").performClick()
             compose.onNodeWithText("Поки що немає пристроїв").assertExists()
         }
@@ -113,7 +135,7 @@ class SetupFlowTest {
 
             scenario.recreate()
 
-            compose.onNodeWithText("Я").performClick()
+            compose.onNodeWithText("Налаштування").performClick()
             compose.onNodeWithText("Можливості").performScrollTo().performClick()
             compose.onNodeWithContentDescription("Файли").assertIsOff()
             compose.onNodeWithContentDescription("Сповіщення").assertIsOn()

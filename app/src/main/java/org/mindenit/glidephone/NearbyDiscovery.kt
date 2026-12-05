@@ -52,6 +52,7 @@ internal class NearbyDiscovery(context: Context, private val onUpdate: (Set<Stri
     )
 
     fun deviceName(id: String): String? = candidates.get(id)?.name
+    fun deviceHost(id: String): String? = candidates.get(id)?.host
 
     @Volatile private var feedConnector: PairingConnector? = null
     private val udpFeed: (Candidate) -> Unit = { candidate ->

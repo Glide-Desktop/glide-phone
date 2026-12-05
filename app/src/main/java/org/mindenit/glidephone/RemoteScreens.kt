@@ -7,7 +7,6 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.input.pointer.PointerEventType
@@ -24,8 +23,6 @@ import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Repeat
 import androidx.compose.material.icons.outlined.RepeatOne
 import androidx.compose.material.icons.outlined.Shuffle
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.material.icons.outlined.SkipNext
 import androidx.compose.material.icons.outlined.SkipPrevious
 import androidx.compose.material3.*
@@ -45,6 +42,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import org.mindenit.glidephone.ui.theme.LocalGlideColors
+import org.mindenit.glidephone.ui.theme.MonoFamily
 import kotlin.math.roundToInt
 
 /** Remote control for the computer's media players (kdeconnect.mpris). */
@@ -58,51 +56,37 @@ internal fun MediaDetail(connector: PairingConnector?, deviceId: String?) {
     LaunchedEffect(deviceId) { connector?.requestMediaPlayers() }
     LaunchedEffect(player) { if (player != null) connector?.requestMediaState(player) }
 
-    Body("Керуйте музикою та відео, що відтворюються на комп’ютері.")
-    Spacer(Modifier.height(16.dp))
     NotConnectedNotice(connector)
-    MediaNotificationSettings()
-    Spacer(Modifier.height(12.dp))
     if (player == null) {
         InfoCard(Icons.Outlined.MusicNote, "Немає активних плеєрів", "Запустіть відтворення на комп’ютері — плеєр з’явиться тут.")
         Spacer(Modifier.height(8.dp))
-        TextButton(onClick = { connector?.requestMediaPlayers() }) { Text("Оновити") }
+        GhostButton("Оновити", { connector?.requestMediaPlayers() })
         return
     }
     if (players.size > 1) {
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             players.forEach { name ->
-                FilterChip(selected = name == player, onClick = { selected = name }, label = { Text(name) })
+                FilterChip(selected = name == player, onClick = { selected = name }, label = { Text(name) }, shape = CircleShape, border = null,
+                    colors = FilterChipDefaults.filterChipColors(containerColor = LocalGlideColors.current.fill,
+                        selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                        selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer))
             }
         }
         Spacer(Modifier.height(12.dp))
     }
-    Column(
-        Modifier.fillMaxWidth().background(LocalGlideColors.current.tonal, RoundedCornerShape(24.dp)).padding(20.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        val artBytes = state?.albumArtUrl?.takeIf { it.isNotEmpty() }?.let { GlideHub.mediaArt[it] }
-        val art = remember(artBytes) {
-            artBytes?.let { runCatching { android.graphics.BitmapFactory.decodeByteArray(it, 0, it.size)?.asImageBitmap() }.getOrNull() }
-        }
-        if (art != null) {
-            androidx.compose.foundation.Image(
-                art, contentDescription = "Обкладинка",
-                modifier = Modifier.size(180.dp).clip(RoundedCornerShape(20.dp)),
-                contentScale = androidx.compose.ui.layout.ContentScale.Crop
-            )
-        } else {
-            Icon(Icons.Outlined.MusicNote, null, Modifier.size(40.dp), tint = MaterialTheme.colorScheme.primary)
-        }
-        Spacer(Modifier.height(12.dp))
-        Text(
-            state?.title?.ifBlank { null } ?: player,
-            style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurface,
-            maxLines = 2, overflow = TextOverflow.Ellipsis
-        )
-        val subtitle = listOfNotNull(state?.artist?.ifBlank { null }, state?.album?.ifBlank { null }).joinToString(" · ")
-        if (subtitle.isNotEmpty()) {
-            Text(subtitle, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
+            AlbumArt(state, 112.dp)
+            Spacer(Modifier.width(14.dp))
+            Column(Modifier.weight(1f).padding(top = 6.dp)) {
+                Text(
+                    state?.title?.ifBlank { null } ?: player,
+                    style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 2, overflow = TextOverflow.Ellipsis
+                )
+                val subtitle = listOfNotNull(state?.artist?.ifBlank { null }, state?.album?.ifBlank { null }).joinToString(" · ")
+                Caption(subtitle.ifEmpty { player })
+            }
         }
         val seekMs = remember { SetupPreferences(context).mprisSeekMicros / 1000 }
         if (state != null && state.canSeek && state.length > 0) {
@@ -153,7 +137,7 @@ internal fun MediaDetail(connector: PairingConnector?, deviceId: String?) {
     val volume = state?.volume ?: -1
     if (volume >= 0) {
         Spacer(Modifier.height(20.dp))
-        SectionLabel("Гучність плеєра")
+        MicroLabel("Гучність плеєра")
         var local by remember(player, volume) { mutableFloatStateOf(volume.toFloat()) }
         Row(verticalAlignment = Alignment.CenterVertically) {
             Icon(Icons.AutoMirrored.Outlined.VolumeUp, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -172,22 +156,21 @@ internal fun MediaDetail(connector: PairingConnector?, deviceId: String?) {
 internal fun VolumeDetail(connector: PairingConnector?, deviceId: String?) {
     val sinks = deviceId?.let { GlideHub.volumeSinks[it] } ?: emptyList()
     LaunchedEffect(deviceId) { connector?.requestVolumeSinks() }
-    Body("Змінюйте гучність аудіовиходів комп’ютера.")
-    Spacer(Modifier.height(16.dp))
-    NotConnectedNotice(connector)
+    MicroLabel("Аудіовиходи комп’ютера")
+    Spacer(Modifier.height(8.dp))
     if (sinks.isEmpty()) {
         InfoCard(Icons.AutoMirrored.Outlined.VolumeUp, "Немає аудіопристроїв", "Комп’ютер ще не надіслав список аудіовиходів.")
         Spacer(Modifier.height(8.dp))
-        TextButton(onClick = { connector?.requestVolumeSinks() }) { Text("Оновити") }
+        GhostButton("Оновити", { connector?.requestVolumeSinks() })
         return
     }
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    Group {
         sinks.forEach { sink ->
             var local by remember(sink.name, sink.volume) { mutableFloatStateOf(sink.volume.toFloat()) }
             Column(
                 Modifier.fillMaxWidth()
-                    .border(1.dp, LocalGlideColors.current.cardBorder, RoundedCornerShape(20.dp))
-                    .padding(14.dp)
+                    .rowSurface()
+                    .padding(horizontal = 8.dp, vertical = 6.dp)
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     RadioButton(
@@ -199,7 +182,7 @@ internal fun VolumeDetail(connector: PairingConnector?, deviceId: String?) {
                         color = MaterialTheme.colorScheme.onSurface, maxLines = 2, overflow = TextOverflow.Ellipsis
                     )
                     IconButton(onClick = { connector?.sendSinkMuted(sink.name, !sink.muted) }) {
-                        if (sink.muted) Icon(Icons.AutoMirrored.Outlined.VolumeOff, "Увімкнути звук")
+                        if (sink.muted) Icon(Icons.AutoMirrored.Outlined.VolumeOff, "Увімкнути звук", tint = MaterialTheme.colorScheme.error)
                         else Icon(Icons.AutoMirrored.Outlined.VolumeUp, "Вимкнути звук")
                     }
                 }
@@ -207,7 +190,7 @@ internal fun VolumeDetail(connector: PairingConnector?, deviceId: String?) {
                     value = local.coerceIn(0f, sink.maxVolume.toFloat()), onValueChange = { local = it },
                     valueRange = 0f..sink.maxVolume.toFloat(),
                     onValueChangeFinished = { connector?.sendSinkVolume(sink.name, local.roundToInt()) },
-                    modifier = Modifier.semantics { contentDescription = "Гучність: ${sink.description}" }
+                    modifier = Modifier.padding(horizontal = 8.dp).semantics { contentDescription = "Гучність: ${sink.description}" }
                 )
             }
         }
@@ -257,7 +240,8 @@ internal fun DigitizerDetail(
         Modifier
             .fillMaxWidth()
             .height(420.dp)
-            .background(LocalGlideColors.current.tonal, RoundedCornerShape(24.dp))
+            .background(LocalGlideColors.current.tonal, MaterialTheme.shapes.medium)
+            .border(1.dp, LocalGlideColors.current.cardBorder, MaterialTheme.shapes.medium)
             .onSizeChanged { size = it }
             .pointerInput(report) {
                 // DrawingPadView: a stylus draws with its pressure (eraser end = Rubber) and
@@ -303,9 +287,9 @@ internal fun DigitizerDetail(
     ) {
         if (stroke.isEmpty()) {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Icon(Icons.Outlined.Draw, null, Modifier.size(36.dp), tint = MaterialTheme.colorScheme.primary)
+                Icon(Icons.Outlined.Draw, null, Modifier.size(32.dp), tint = LocalGlideColors.current.fgMuted)
                 Spacer(Modifier.height(8.dp))
-                Text("Зона для малювання", color = MaterialTheme.colorScheme.onSurface)
+                Text("Зона для малювання", style = MaterialTheme.typography.bodySmall, color = LocalGlideColors.current.fgMuted)
             }
         }
         Canvas(Modifier.matchParentSize()) {
@@ -323,7 +307,7 @@ internal fun DigitizerDetail(
             // Hold with one finger while drawing with another (buttonDraw).
             Box(
                 Modifier.align(side).padding(12.dp).size(64.dp)
-                    .background(if (drawHeld) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.secondaryContainer, CircleShape)
+                    .background(if (drawHeld) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.primaryContainer, CircleShape)
                     .pointerInput(Unit) {
                         awaitEachGesture {
                             awaitFirstDown().consume()
@@ -335,7 +319,7 @@ internal fun DigitizerDetail(
                     .semantics { contentDescription = "Малювати пальцем" },
                 contentAlignment = Alignment.Center
             ) {
-                Icon(Icons.Outlined.Draw, null, tint = if (drawHeld) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSecondaryContainer)
+                Icon(Icons.Outlined.Draw, null, tint = if (drawHeld) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onPrimaryContainer)
             }
         }
     }
@@ -364,8 +348,10 @@ private fun MediaPosition(state: PairingConnector.MediaState, onSeek: (Long) -> 
             modifier = Modifier.semantics { contentDescription = "Позиція відтворення" }
         )
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text(formatMediaTime(shown.toLong()), style = MaterialTheme.typography.bodySmall)
-            Text(formatMediaTime(state.length), style = MaterialTheme.typography.bodySmall)
+            Text(formatMediaTime(shown.toLong()), style = MaterialTheme.typography.bodySmall, fontFamily = MonoFamily,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(formatMediaTime(state.length), style = MaterialTheme.typography.bodySmall, fontFamily = MonoFamily,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }

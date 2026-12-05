@@ -48,6 +48,13 @@ internal object PhoneActions {
         add(Action("sound", "Увімкнути звук дзвінка", { ringer(it, AudioManager.RINGER_MODE_NORMAL) }))
     }
 
+    /** Keys of the actions this phone offers, in the order the computer lists them. */
+    val keys: List<String> get() = ACTIONS.map { it.key }
+
+    /** Runs an action from the phone itself (to try it out). */
+    fun run(context: Context, key: String): Boolean =
+        ACTIONS.firstOrNull { it.key == key }?.run?.invoke(context.applicationContext) == true
+
     /** `kdeconnect.runcommand` with the actions, `commandList` a JSON string as KDE Connect sends it. */
     fun listPacket(): String {
         val list = JSONObject()

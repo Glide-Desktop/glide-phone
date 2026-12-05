@@ -6,6 +6,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import org.junit.Rule
@@ -28,7 +29,7 @@ class DeviceSelectionTest {
         }
 
         compose.onNodeWithText("Ноутбук").assertExists()
-        compose.onNodeWithText("Змінити ▾").performClick()
+        compose.onNodeWithContentDescription("Змінити пристрій").performClick()
         compose.onNodeWithText("Робочий ПК").performClick()
         compose.onNodeWithText("Робочий ПК").assertExists()
         compose.onNodeWithText("Ноутбук").assertDoesNotExist()

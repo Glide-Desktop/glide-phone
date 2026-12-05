@@ -31,7 +31,7 @@ internal object RemoteNotifications {
         val localId = ids.getOrPut(key) { counter.incrementAndGet() }
         val heading = listOf(appName, title).filter { it.isNotBlank() }.joinToString(" · ")
         val notification = NotificationCompat.Builder(context, CHANNEL_ID)
-            .setSmallIcon(android.R.drawable.stat_notify_sync)
+            .setSmallIcon(R.drawable.ic_stat_glide)
             .setContentTitle(heading.ifBlank { title })
             .setContentText(text)
             .setStyle(NotificationCompat.BigTextStyle().bigText(text))

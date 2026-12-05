@@ -95,7 +95,22 @@ class GlideAccessibilityService : AccessibilityService() {
         return super.onUnbind(intent)
     }
 
-    override fun onAccessibilityEvent(event: AccessibilityEvent?) = Unit
+    private var lastCopyCheck = 0L
+
+    override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        if (event == null || ClipboardFloatingActivity.canSyncAutomatically()) return
+        val texts = event.text + event.contentDescription
+        val copyLabel = android.content.res.Resources.getSystem().getString(android.R.string.copy)
+        if (!CopyDetector.looksLikeCopy(event.eventType, texts, copyLabel)) return
+        val now = SystemClock.uptimeMillis()
+        if (now - lastCopyCheck < 1000) return
+        lastCopyCheck = now
+        if (GlideHub.connectedDevices.isEmpty() || FeatureId.CLIPBOARD.key !in SetupPreferences(this).selectedFeatures()) return
+        // Give the app a moment to finish writing the clip before we read it.
+        handler.postDelayed({
+            runCatching { startActivity(ClipboardFloatingActivity.intent(this, showToast = false)) }
+        }, 300)
+    }
     override fun onInterrupt() = Unit
 
     @Suppress("DEPRECATION")

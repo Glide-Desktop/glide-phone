@@ -19,7 +19,8 @@ internal enum class DevicePlugin(
 ) {
     BATTERY("Батарея", "Обмін станом заряду", setOf(P.TYPE_BATTERY), setOf(P.TYPE_BATTERY)),
     CLIPBOARD("Буфер обміну", "Спільний буфер обміну",
-        setOf(P.TYPE_CLIPBOARD, P.TYPE_CLIPBOARD_CONNECT), setOf(P.TYPE_CLIPBOARD, P.TYPE_CLIPBOARD_CONNECT)),
+        setOf(P.TYPE_CLIPBOARD, P.TYPE_CLIPBOARD_CONNECT, P.TYPE_GLIDE_CLIPBOARD_IMAGE),
+        setOf(P.TYPE_CLIPBOARD, P.TYPE_CLIPBOARD_CONNECT, P.TYPE_GLIDE_CLIPBOARD_IMAGE)),
     CONNECTIVITY("Звіт про зв’язок", "Сигнал мобільної мережі на комп’ютері", emptySet(), setOf(P.TYPE_CONNECTIVITY_REPORT)),
     CONTACTS("Контакти", "Синхронізація адресної книги",
         setOf(P.TYPE_CONTACTS_REQUEST_UIDS, P.TYPE_CONTACTS_REQUEST_VCARDS),

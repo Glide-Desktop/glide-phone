@@ -307,14 +307,15 @@ internal fun MousepadSettingsSection() {
     var version by remember { mutableIntStateOf(0) }
     version
     val hasGyro = remember { context.getSystemService(SensorManager::class.java)?.getDefaultSensor(Sensor.TYPE_GYROSCOPE) != null }
+    Group {
     Choice("Торкання одним пальцем", MousepadSettings.TAP_ACTIONS, settings.singleTap) { settings.singleTap = it; version++ }
     Choice("Торкання двома пальцями", MousepadSettings.TAP_ACTIONS, settings.doubleTap) { settings.doubleTap = it; version++ }
     Choice("Торкання трьома пальцями", MousepadSettings.TAP_ACTIONS, settings.tripleTap) { settings.tripleTap = it; version++ }
     Choice("Чутливість", MousepadSettings.SENSITIVITY_NAMES, settings.sensitivity) { settings.sensitivity = it; version++ }
     Choice("Прискорення вказівника", MousepadSettings.ACCELERATION_NAMES, settings.acceleration) { settings.acceleration = it; version++ }
     Toggle("Обернена прокрутка", settings.invertScroll) { settings.invertScroll = it; version++ }
-    Text("Швидкість прокрутки: ${settings.scrollSensitivity}%", style = MaterialTheme.typography.bodyMedium)
-    Slider(settings.scrollSensitivity.toFloat(), { settings.scrollSensitivity = it.toInt(); version++ }, valueRange = 1f..300f)
+    SliderRow("Швидкість прокрутки: ${settings.scrollSensitivity}%", settings.scrollSensitivity.toFloat(), 1f..300f,
+        { settings.scrollSensitivity = it.toInt(); version++ })
     Toggle("Подвійне торкання й перетягування", settings.doubleTapDrag) { settings.doubleTapDrag = it; version++ }
     Toggle("Кнопки миші під панеллю", settings.mouseButtons) { settings.mouseButtons = it; version++ }
     val prefs = remember { SetupPreferences(context) }
@@ -325,32 +326,16 @@ internal fun MousepadSettingsSection() {
     if (hasGyro) {
         Toggle("Гіроскопічна миша", settings.gyroMouse) { settings.gyroMouse = it; version++ }
         if (settings.gyroMouse) {
-            Text("Чутливість гіроскопа: ${settings.gyroSensitivity}%", style = MaterialTheme.typography.bodyMedium)
-            Slider(settings.gyroSensitivity.toFloat(), { settings.gyroSensitivity = it.toInt(); version++ }, valueRange = 10f..300f)
+            SliderRow("Чутливість гіроскопа: ${settings.gyroSensitivity}%", settings.gyroSensitivity.toFloat(), 10f..300f,
+                { settings.gyroSensitivity = it.toInt(); version++ })
         }
+    }
     }
 }
 
 @Composable
-private fun Choice(title: String, options: Map<String, String>, selected: String, onSelect: (String) -> Unit) {
-    var open by remember { mutableStateOf(false) }
-    Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-        Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
-        Box {
-            TextButton(onClick = { open = true }) { Text(options[selected] ?: selected) }
-            DropdownMenu(open, { open = false }) {
-                options.forEach { (key, label) ->
-                    DropdownMenuItem(text = { Text(label) }, onClick = { onSelect(key); open = false })
-                }
-            }
-        }
-    }
-}
+private fun Choice(title: String, options: Map<String, String>, selected: String, onSelect: (String) -> Unit) =
+    ChoiceRow(title, options, selected, onSelect)
 
 @Composable
-private fun Toggle(title: String, checked: Boolean, onChange: (Boolean) -> Unit) {
-    Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-        Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
-        Switch(checked, onChange, Modifier.semantics { contentDescription = title })
-    }
-}
+private fun Toggle(title: String, checked: Boolean, onChange: (Boolean) -> Unit) = SwitchRow(title, null, checked, onChange)

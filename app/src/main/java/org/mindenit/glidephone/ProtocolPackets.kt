@@ -21,6 +21,14 @@ internal object ProtocolPackets {
     /** Glide only: the computer's home folder, browsed from the phone. */
     const val TYPE_GLIDE_FILES = "glide.files"
     const val TYPE_GLIDE_FILES_REQUEST = "glide.files.request"
+    /** Glide only: a clipboard image, its bytes sent as the payload. */
+    const val TYPE_GLIDE_CLIPBOARD_IMAGE = "glide.clipboard.image"
+
+    fun clipboardImage(mime: String, timestamp: Long = System.currentTimeMillis()): String = JSONObject()
+        .put("id", System.currentTimeMillis())
+        .put("type", TYPE_GLIDE_CLIPBOARD_IMAGE)
+        .put("body", JSONObject().put("mime", mime).put("timestamp", timestamp))
+        .toString() + "\n"
 
     fun computerFilesRequest(path: String, fetch: Boolean): String = JSONObject()
         .put("id", System.currentTimeMillis())
@@ -56,16 +64,17 @@ internal object ProtocolPackets {
     const val KEY_EXIT = 14         // Esc -> 1
     const val KEY_START = 25        // F5 -> 63
 
-    fun presenterSpecialKey(key: Int): String = JSONObject()
+    /** [ctrl] / [alt] are held while the key is pressed (sent only when set). */
+    fun presenterSpecialKey(key: Int, ctrl: Boolean = false, alt: Boolean = false): String = JSONObject()
         .put("id", System.currentTimeMillis())
         .put("type", TYPE_MOUSEPAD_REQUEST)
-        .put("body", JSONObject().put("specialKey", key))
+        .put("body", JSONObject().put("specialKey", key).apply { if (ctrl) put("ctrl", true); if (alt) put("alt", true) })
         .toString() + "\n"
 
-    fun presenterKey(key: String, ctrl: Boolean = false): String = JSONObject()
+    fun presenterKey(key: String, ctrl: Boolean = false, alt: Boolean = false): String = JSONObject()
         .put("id", System.currentTimeMillis())
         .put("type", TYPE_MOUSEPAD_REQUEST)
-        .put("body", JSONObject().put("key", key).put("ctrl", ctrl))
+        .put("body", JSONObject().put("key", key).put("ctrl", ctrl).apply { if (alt) put("alt", true) })
         .toString() + "\n"
 
     fun presenterMove(dx: Float, dy: Float): String = JSONObject()
@@ -385,6 +394,7 @@ internal object ProtocolPackets {
     const val KEY_UP = 5
     const val KEY_RIGHT = 6
     const val KEY_DOWN = 7
+    const val KEY_DELETE = 13
     const val KEY_ESCAPE = 14
     const val KEY_SUPER = 20
 

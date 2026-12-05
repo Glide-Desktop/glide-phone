@@ -20,7 +20,22 @@ internal object GlideHub {
         private set
     var availableDevices by mutableStateOf<List<RemoteDevice>>(emptyList())
         private set
-    var isPhoneRinging by mutableStateOf(false)
+    private var ringing by mutableStateOf(false)
+    /** Whether the phone rings for a computer; changing it also updates the persistent notification. */
+    var isPhoneRinging: Boolean
+        get() = ringing
+        set(value) {
+            if (!value) ringingFrom = null
+            if (ringing == value) return
+            ringing = value
+            appContext?.let { GlideService.refresh(it) }
+        }
+    /** Name of the computer that asked the phone to ring. */
+    var ringingFrom by mutableStateOf<String?>(null)
+        private set
+    /** The application context (never an Activity), for refreshing the notification. */
+    @android.annotation.SuppressLint("StaticFieldLeak")
+    @Volatile private var appContext: Context? = null
     /** True while one of our activities is visible (FindMyPhone picks screen vs notification). */
     @Volatile var inForeground = false
     var lastClipboard by mutableStateOf<String?>(null)
@@ -85,6 +100,7 @@ internal object GlideHub {
     }
 
     fun connector(context: Context): PairingConnector {
+        appContext = context.applicationContext
         instance?.let { return it }
         return synchronized(this) {
             instance ?: PairingConnector(context.applicationContext) { event ->
@@ -151,7 +167,10 @@ internal object GlideHub {
                 if (shown is PairingConnector.Event.Connected && shown.id == event.id) pairingEvent = event
                 GlideService.refresh(context)
             }
-            is PairingConnector.Event.RingRequest -> isPhoneRinging = true
+            is PairingConnector.Event.RingRequest -> {
+                ringingFrom = event.name
+                isPhoneRinging = true
+            }
             is PairingConnector.Event.ClipboardReceived -> lastClipboard = event.content
             is PairingConnector.Event.ShareReceived -> {
                 lastShare = event

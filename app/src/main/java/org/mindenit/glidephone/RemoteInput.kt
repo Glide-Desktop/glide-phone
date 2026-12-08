@@ -85,7 +85,12 @@ internal object RemoteInput {
     /** kdeconnect.shareinputdevices.request: the computer's cursor entered our screen. */
     fun handleShareInputDevices(body: JSONObject, release: (Int, Int) -> Unit) {
         val service = GlideAccessibilityService.instance
-        if (service == null) {
+        // Locked or dark: nobody can see or use the cursor here, so it goes straight back.
+        val asleep = service != null && (
+            service.getSystemService(android.app.KeyguardManager::class.java)?.isKeyguardLocked == true ||
+                service.getSystemService(android.os.PowerManager::class.java)?.isInteractive == false
+            )
+        if (service == null || asleep) {
             release(body.optInt("deltax", 0), body.optInt("deltay", 0))
             return
         }

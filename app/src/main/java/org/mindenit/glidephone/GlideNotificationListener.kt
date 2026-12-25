@@ -2,12 +2,20 @@ package org.mindenit.glidephone
 
 import android.app.Notification
 import android.app.RemoteInput
+import android.content.ComponentName
+import android.content.Context
 import android.content.Intent
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.core.app.NotificationManagerCompat
 import org.json.JSONObject
 import java.util.concurrent.ConcurrentHashMap
 
@@ -15,10 +23,33 @@ import java.util.concurrent.ConcurrentHashMap
 internal object NotificationBridge {
     @Volatile private var connector: PairingConnector? = null
     @Volatile private var listener: GlideNotificationListener? = null
+    private val handler = Handler(Looper.getMainLooper())
 
-    fun attach(connection: PairingConnector) {
+    /** Whether Android runs the listener; having the permission does not mean that it does. */
+    var listening by mutableStateOf(false)
+        private set
+
+    fun attach(connection: PairingConnector, context: Context) {
         connector = connection
         refresh()
+        wake(context)
+    }
+
+    /**
+     * Android can leave a permitted listener unbound, most often after an app update, and then
+     * nothing reaches the computer. Ask for it again if it has not come up by itself.
+     */
+    fun wake(context: Context) {
+        val app = context.applicationContext
+        handler.removeCallbacksAndMessages(WAKE)
+        handler.postAtTime({
+            if (listener != null || app.packageName !in NotificationManagerCompat.getEnabledListenerPackages(app)) return@postAtTime
+            val component = ComponentName(app, GlideNotificationListener::class.java)
+            android.util.Log.w("GlidePhone", "the notification listener is not running; asking Android to start it")
+            // A rebind alone is ignored while Android believes that the listener is bound.
+            if (Build.VERSION.SDK_INT >= 34) runCatching { NotificationListenerService.requestUnbind(component) }
+            runCatching { NotificationListenerService.requestRebind(component) }
+        }, WAKE, SystemClock.uptimeMillis() + WAKE_DELAY_MS)
     }
 
     fun detach(connection: PairingConnector) {
@@ -27,20 +58,27 @@ internal object NotificationBridge {
 
     fun connected(service: GlideNotificationListener) {
         listener = service
+        listening = true
         refresh()
     }
 
     fun disconnected(service: GlideNotificationListener) {
-        if (listener === service) listener = null
+        if (listener !== service) return
+        listener = null
+        listening = false
+        if (connector != null) wake(service)
     }
 
     fun refresh() {
-        Handler(Looper.getMainLooper()).post { listener?.sendActiveNotifications() }
+        handler.post { listener?.sendActiveNotifications() }
     }
 
-    fun send(packet: String, key: String? = null, icon: ByteArray? = null, iconHash: String? = null) {
-        connector?.sendNotificationPacket(packet, key, icon, iconHash)
-    }
+    /** Whether a computer was there to send it to. */
+    fun send(packet: String, key: String? = null, icon: ByteArray? = null, iconHash: String? = null): Boolean =
+        connector?.sendNotificationPacket(packet, key, icon, iconHash) == true
+
+    private val WAKE = Any()
+    private const val WAKE_DELAY_MS = 5_000L
 
     /** Handle an incoming notification.action / notification.reply / notification.request packet. */
     fun handleIncoming(type: String, body: JSONObject) {
@@ -60,6 +98,8 @@ internal object NotificationBridge {
 class GlideNotificationListener : NotificationListenerService() {
     private val active = ConcurrentHashMap<String, StatusBarNotification>()
     private val announced: MutableSet<String> = ConcurrentHashMap.newKeySet()
+    /** Posted while no computer was connected. */
+    private val missed: MutableSet<String> = ConcurrentHashMap.newKeySet()
 
     override fun onListenerConnected() {
         super.onListenerConnected()
@@ -88,6 +128,7 @@ class GlideNotificationListener : NotificationListenerService() {
 
     private companion object {
         const val SPOTIFY = "com.spotify.music"
+        const val MISSED_ALERT_MS = 10 * 60 * 1000L
     }
 
     override fun onNotificationPosted(sbn: StatusBarNotification) {
@@ -101,6 +142,7 @@ class GlideNotificationListener : NotificationListenerService() {
     override fun onNotificationRemoved(sbn: StatusBarNotification) {
         if (sbn.packageName == SPOTIFY) setSpotify(false)
         active.remove(sbn.key)
+        missed.remove(sbn.key)
         handler.removeCallbacksAndMessages(sbn.key)
         if (announced.remove(sbn.key)) {
             NotificationBridge.send(ProtocolPackets.notificationCancel(sbn.key))
@@ -108,8 +150,15 @@ class GlideNotificationListener : NotificationListenerService() {
     }
 
     internal fun sendActiveNotifications() {
-        // A bulk resend must not make the computer alert for every old notification again.
-        runCatching { activeNotifications?.forEach { active[it.key] = it; publish(it, forceSilent = true) } }
+        // A bulk resend must not make the computer alert for every old notification again,
+        // only for the recent ones that came while it was away.
+        runCatching {
+            activeNotifications?.forEach {
+                active[it.key] = it
+                val recent = System.currentTimeMillis() - it.postTime < MISSED_ALERT_MS
+                publish(it, forceSilent = !(recent && it.key in missed))
+            }
+        }
     }
 
     /**
@@ -170,7 +219,7 @@ class GlideNotificationListener : NotificationListenerService() {
         // "Only alert while locked": still send, but silently while the phone is in use.
         val quiet = filter.alertOnlyWhenLocked &&
             getSystemService(android.app.KeyguardManager::class.java)?.isKeyguardLocked != true
-        val isUpdate = !announced.add(sbn.key)
+        val isUpdate = sbn.key in announced
         val title = notification.extras.getCharSequence(Notification.EXTRA_TITLE)?.toString()?.take(1000).orEmpty()
         val body = (notification.extras.getCharSequence(Notification.EXTRA_BIG_TEXT)
             ?: notification.extras.getCharSequence(Notification.EXTRA_TEXT))?.toString()?.take(4000).orEmpty()
@@ -203,7 +252,12 @@ class GlideNotificationListener : NotificationListenerService() {
             addConversation(notification, packetBody)
         }
         val icon = if (filter.blocksImages(sbn.packageName)) null else runCatching { extractIcon(sbn) }.getOrNull()
-        NotificationBridge.send(packet.toString() + "\n", sbn.key, icon?.first, icon?.second)
+        if (NotificationBridge.send(packet.toString() + "\n", sbn.key, icon?.first, icon?.second)) {
+            announced.add(sbn.key)
+            missed.remove(sbn.key)
+        } else if (!forceSilent) {
+            missed.add(sbn.key)
+        }
     }
 
     /** Messaging-style notifications: send the conversation, and group chats as KDE Connect does. */

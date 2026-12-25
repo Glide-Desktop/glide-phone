@@ -236,6 +236,23 @@ class ProtocolPacketsTest {
     }
 
     @Test
+    fun vcardsGoInBatchesThatFitAPacket() {
+        val cards = sequenceOf("a" to "1234", "b" to "123456", "huge" to "12345678901", "c" to "1234", "d" to "1")
+        assertEquals(listOf(setOf("a", "b"), setOf("c", "d")), ContactsProvider.batches(cards, limit = 10).map { it.keys }.toList())
+        assertEquals(0, ContactsProvider.batches(emptySequence()).count())
+    }
+
+    @Test
+    fun longTextIsTypedInFewPackets() {
+        assertEquals(listOf("Привіт 👋", "\n", "\t", "x"), ProtocolPackets.typedRuns("Привіт 👋\n\tx"))
+        val long = "👋".repeat(1500)
+        val runs = ProtocolPackets.typedRuns(long)
+        assertTrue(runs.size <= 4)
+        assertEquals(long, runs.joinToString(""))
+        assertTrue(runs.none { it.first().isLowSurrogate() })
+    }
+
+    @Test
     fun multiFileShareCarriesBatchTotalsAndUpdate() {
         val packet = JSONObject(ProtocolPackets.shareFile("b.jpg", 10L, 1745, numberOfFiles = 3, totalPayloadSize = 30L, lastModified = 5L, open = false))
         val body = packet.getJSONObject("body")

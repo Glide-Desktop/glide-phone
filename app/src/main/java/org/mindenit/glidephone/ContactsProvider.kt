@@ -37,21 +37,40 @@ internal object ContactsProvider {
         return out
     }
 
-    fun vcards(context: Context, uids: List<String>, deviceId: String): Map<String, String> {
-        if (!mayShare(context)) return emptyMap()
+    /** The cards of [uids], in batches that each fit one packet. */
+    fun vcardBatches(context: Context, uids: List<String>, deviceId: String): Sequence<Map<String, String>> {
+        if (!mayShare(context)) return emptySequence()
         val timestamps = uidTimestamps(context)
-        val out = LinkedHashMap<String, String>()
-        uids.take(500).forEach { uid ->
+        return batches(uids.asSequence().filter(timestamps::containsKey).mapNotNull { uid ->
             runCatching {
-                val lookupKey = lookupKeyFor(context, uid) ?: return@forEach
+                val lookupKey = lookupKeyFor(context, uid) ?: return@runCatching null
                 val uri = Uri.withAppendedPath(ContactsContract.Contacts.CONTENT_VCARD_URI, lookupKey)
                 context.contentResolver.openInputStream(uri)?.use { input ->
-                    out[uid] = withMetadata(input.readBytes().toString(Charsets.UTF_8), deviceId, uid, timestamps[uid] ?: 0L)
+                    uid to withMetadata(input.readBytes().toString(Charsets.UTF_8), deviceId, uid, timestamps[uid] ?: 0L)
                 }
-            }
-        }
-        return out
+            }.getOrNull()
+        })
     }
+
+    /** Groups cards up to [limit] characters; one that is longer by itself is left out. */
+    internal fun batches(cards: Sequence<Pair<String, String>>, limit: Int = MAX_BATCH_CHARS): Sequence<Map<String, String>> = sequence {
+        var batch = LinkedHashMap<String, String>()
+        var size = 0
+        for ((uid, card) in cards) {
+            if (card.length > limit) continue
+            if (size + card.length > limit) {
+                yield(batch)
+                batch = LinkedHashMap()
+                size = 0
+            }
+            batch[uid] = card
+            size += card.length
+        }
+        if (batch.isNotEmpty()) yield(batch)
+    }
+
+    /** The computer hangs up on a packet over 4 MiB; a character takes up to 3 bytes. */
+    private const val MAX_BATCH_CHARS = 1024 * 1024
 
     /** KDE Connect tags every vCard with the source device/uid and a REV timestamp. */
     internal fun withMetadata(vcard: String, deviceId: String, uid: String, timestamp: Long): String {

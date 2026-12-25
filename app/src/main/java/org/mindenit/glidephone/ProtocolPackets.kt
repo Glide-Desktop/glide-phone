@@ -135,6 +135,10 @@ internal object ProtocolPackets {
         .put("body", JSONObject().put("scroll", true).put("dx", dx.toDouble()).put("dy", dy.toDouble()))
         .toString() + "\n"
 
+    /** Splits typed text into what one packet carries: a run of characters, or a single Enter or Tab. */
+    fun typedRuns(text: String): List<String> =
+        Regex("[\n\t]|[^\n\t]{1,1000}").findAll(text).map { it.value }.toList()
+
     fun mouseType(text: String): String = JSONObject()
         .put("id", System.currentTimeMillis())
         .put("type", TYPE_MOUSEPAD_REQUEST)

@@ -43,18 +43,22 @@ internal fun NotificationAccessControl(enabled: Boolean, connected: Boolean, sup
     var granted by remember { mutableStateOf(hasAccess()) }
     DisposableEffect(activity) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) granted = hasAccess()
+            if (event == Lifecycle.Event.ON_RESUME) {
+                granted = hasAccess()
+                if (granted) NotificationBridge.wake(context)
+            }
         }
         activity?.lifecycle?.addObserver(observer)
         onDispose { activity?.lifecycle?.removeObserver(observer) }
     }
     val glide = LocalGlideColors.current
-    val active = granted && enabled && connected && supported
+    val active = granted && enabled && connected && supported && NotificationBridge.listening
     val statusText = when {
         !granted -> "Доступ до сповіщень не надано"
         !enabled -> "Синхронізацію вимкнено"
         !connected -> "Очікування підключення комп’ютера"
         !supported -> "Комп’ютер не підтримує отримання сповіщень"
+        !NotificationBridge.listening -> "Android не запустив доступ до сповіщень. Вимкніть і знову ввімкніть його нижче"
         else -> "Синхронізацію увімкнено"
     }
     Column {

@@ -53,9 +53,7 @@ internal object SharePayload {
             var ok = false
             server.use {
                 try {
-                    val raw = server.accept()
-                    val secure = wrapServer(raw, identity, peerCertificate)
-                    secure.startHandshake()
+                    val secure = acceptPinned(server, identity, peerCertificate, acceptTimeoutMs)
                     source.use { input ->
                         val out = secure.outputStream
                         val buffer = ByteArray(64 * 1024)
@@ -285,6 +283,29 @@ internal object SharePayload {
         error("No available payload port")
     }
 
+    /** Anyone on the network can connect first: they are turned away until the pinned peer comes. */
+    private fun acceptPinned(
+        server: java.net.ServerSocket, identity: LocalIdentity.Identity, peer: X509Certificate, timeoutMs: Int
+    ): SSLSocket {
+        val deadline = System.nanoTime() + timeoutMs * 1_000_000L
+        while (true) {
+            val left = ((deadline - System.nanoTime()) / 1_000_000L).toInt()
+            if (left <= 0) throw java.net.SocketTimeoutException("The computer did not fetch the file")
+            server.soTimeout = left
+            val raw = server.accept()
+            try {
+                raw.soTimeout = minOf(left, STRANGER_TIMEOUT_MS)
+                return wrapServer(raw, identity, peer).apply {
+                    soTimeout = minOf(left, STRANGER_TIMEOUT_MS)
+                    startHandshake()
+                    soTimeout = HANDSHAKE_TIMEOUT_MS
+                }
+            } catch (_: java.io.IOException) {
+                runCatching { raw.close() }
+            }
+        }
+    }
+
     private fun wrapServer(socket: java.net.Socket, identity: LocalIdentity.Identity, peer: X509Certificate): SSLSocket {
         val trust = PinnedClientCheck(peer)
         val context = SSLContext.getInstance("TLSv1.2")
@@ -315,4 +336,5 @@ internal object SharePayload {
 
     private const val ACCEPT_TIMEOUT_MS = 30_000
     private const val HANDSHAKE_TIMEOUT_MS = 15_000
+    private const val STRANGER_TIMEOUT_MS = 5_000
 }

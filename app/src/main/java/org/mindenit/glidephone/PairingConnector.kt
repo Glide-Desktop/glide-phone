@@ -776,7 +776,7 @@ internal class PairingConnector(context: Context, private val onEvent: (Event) -
         )
         connections.put(id, connection)?.let { old -> runCatching { old.pending.socket.close() } }
         if (target == null) target = id
-        NotificationBridge.attach(this)
+        NotificationBridge.attach(this, app)
         emit(Event.Connected(id, name))
         greetPeer(connection)
         android.util.Log.i(LOG_TAG, "connected to $id")
@@ -1058,7 +1058,8 @@ internal class PairingConnector(context: Context, private val onEvent: (Event) -
                 val requested = body.optJSONArray("uids")
                 val list = buildList { if (requested != null) for (i in 0 until requested.length()) add(requested.optString(i)) }
                 val selfId = runCatching { LocalIdentity().loadOrCreate().id }.getOrDefault("")
-                sendPacketTo(peerId, ProtocolPackets.contactsVcards(ContactsProvider.vcards(app, list.distinct(), selfId)))
+                ContactsProvider.vcardBatches(app, list.distinct(), selfId)
+                    .forEach { sendPacketTo(peerId, ProtocolPackets.contactsVcards(it)) }
             }
             ProtocolPackets.TYPE_TELEPHONY_REQUEST_MUTE -> TelephonyReporter.muteRinger(app)
             ProtocolPackets.TYPE_RUNCOMMAND_REQUEST -> PhoneActions.handle(app, body)?.let { sendPacketTo(peerId, it) }
@@ -1528,24 +1529,19 @@ internal class PairingConnector(context: Context, private val onEvent: (Event) -
         sendPacket(ProtocolPackets.presenterSpecialKey(key, ctrl, alt))
     fun sendSuperKey(): Boolean = sendPacket(ProtocolPackets.superKey())
 
-    /** Types text on the computer one character at a time, as the desktop expects. */
+    /** Types text on the computer; whole runs go in one packet, so a long text fits the send queue. */
     fun sendType(text: String, deviceId: String? = null): Boolean {
         if (text.isEmpty()) return false
         val connection = (if (deviceId != null) connections[deviceId] else targetConnection()) ?: return false
         if (ProtocolPackets.TYPE_MOUSEPAD_REQUEST !in connection.pending.peer.incomingCapabilities) return false
         val id = connection.pending.peer.id
-        var index = 0
-        var ok = true
-        while (index < text.length) {
-            val codePoint = text.codePointAt(index)
-            index += Character.charCount(codePoint)
-            ok = when (codePoint) {
-                '\n'.code -> sendPacketTo(id, ProtocolPackets.presenterSpecialKey(ProtocolPackets.KEY_ENTER))
-                '\t'.code -> sendPacketTo(id, ProtocolPackets.presenterSpecialKey(ProtocolPackets.KEY_TAB))
-                else -> sendPacketTo(id, ProtocolPackets.mouseType(String(Character.toChars(codePoint))))
-            } && ok
-        }
-        return ok
+        return ProtocolPackets.typedRuns(text).map { run ->
+            sendPacketTo(id, when (run) {
+                "\n" -> ProtocolPackets.presenterSpecialKey(ProtocolPackets.KEY_ENTER)
+                "\t" -> ProtocolPackets.presenterSpecialKey(ProtocolPackets.KEY_TAB)
+                else -> ProtocolPackets.mouseType(run)
+            })
+        }.all { it }
     }
 
     fun requestMediaPlayers(): Boolean =

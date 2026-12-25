@@ -57,6 +57,10 @@ internal class TrustedConnection(
         val line = ByteArrayOutputStream()
         var lastBattery: BatterySnapshot? = null
         var nextCheck = 0L
+        // Glide desktops send a heartbeat every 10 s: silence means the link is dead, though TCP
+        // may take many minutes to notice (the computer went to sleep or left the network).
+        val heartbeats = (pending.peer.glideProtocol ?: 0) >= 2
+        var lastReceived = SystemClock.elapsedRealtime()
 
         while (keepRunning()) {
             if (SystemClock.elapsedRealtime() >= nextCheck) {
@@ -71,12 +75,16 @@ internal class TrustedConnection(
                 }
             }
 
-            val byte = try { socket.inputStream.read() } catch (_: SocketTimeoutException) { continue }
+            val byte = try { socket.inputStream.read() } catch (_: SocketTimeoutException) {
+                if (heartbeats && SystemClock.elapsedRealtime() - lastReceived > SILENCE_LIMIT_MS) throw IOException("Peer went silent")
+                continue
+            }
             if (byte < 0) throw EOFException("Peer disconnected")
             if (byte == '\n'.code) {
                 val lineStr = line.toString(Charsets.UTF_8.name())
                 line.reset()
                 handleIncomingLine(lineStr)
+                lastReceived = SystemClock.elapsedRealtime()
             } else {
                 if (line.size() >= IdentityPacket.MAX_BYTES) throw IOException("Packet too large")
                 line.write(byte)
@@ -115,5 +123,9 @@ internal class TrustedConnection(
         } catch (e: Exception) {
             if (e is IOException) throw e
         }
+    }
+
+    private companion object {
+        const val SILENCE_LIMIT_MS = 30_000L
     }
 }

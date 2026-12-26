@@ -20,6 +20,7 @@ internal class LocalIdentity(private val aliasPrefix: String = "glide.identity.v
 
     @Synchronized
     fun loadOrCreate(): Identity = synchronized(identityLock) {
+        cache[aliasPrefix]?.let { it.certificate.checkValidity(); return@synchronized it }
         val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
         val aliases = store.aliases().toList().filter { it.startsWith(aliasPrefix) }
         check(aliases.size <= 1) { "Multiple local identities exist" }
@@ -49,10 +50,15 @@ internal class LocalIdentity(private val aliasPrefix: String = "glide.identity.v
         check(certificate.subjectX500Principal == X500Principal("CN=$id")) { "Local identity mismatch" }
         certificate.checkValidity()
         val key = store.getKey(alias, null) as? PrivateKey ?: error("Local private key is missing")
-        Identity(id, key, certificate)
+        Identity(id, key, certificate).also { cache[aliasPrefix] = it }
     }
 
-    private companion object {
-        val identityLock = Any()
+    internal companion object {
+        private val identityLock = Any()
+        /** Each keystore lookup is several calls into another process, and every link needs this. */
+        private val cache = HashMap<String, Identity>()
+
+        @androidx.annotation.VisibleForTesting
+        fun forgetCached() = synchronized(identityLock) { cache.clear() }
     }
 }

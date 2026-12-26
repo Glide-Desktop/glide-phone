@@ -228,7 +228,8 @@ internal class NearbyDiscovery(context: Context, private val onUpdate: (Set<Stri
                             (advertisedId == null || advertisedId == id) && isLocal &&
                             serviceInfo.port in 1716..1764) {
                             Candidate(id, name?.takeIf { it.isNotBlank() } ?: "Пристрій поблизу",
-                                address.hostAddress.orEmpty(), serviceInfo.port, version)
+                                address.hostAddress.orEmpty(), serviceInfo.port, version,
+                                glide = candidates.get(id)?.glide ?: false)
                         } else null
                         if (candidate != null) {
                             candidates.put(id, candidate, android.os.SystemClock.elapsedRealtime())

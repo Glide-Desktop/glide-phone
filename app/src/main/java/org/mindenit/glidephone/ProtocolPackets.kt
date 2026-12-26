@@ -107,6 +107,13 @@ internal object ProtocolPackets {
         .put("body", JSONObject().put("content", content).put("timestamp", timestamp))
         .toString() + "\n"
 
+    /** Glide only: shows that the link is alive; the other side may answer it. */
+    fun heartbeat(): String = JSONObject()
+        .put("id", System.currentTimeMillis())
+        .put("type", TYPE_HEARTBEAT)
+        .put("body", JSONObject())
+        .toString() + "\n"
+
     // ---- Remote input (mousepad) ----
 
     fun mouseMove(dx: Float, dy: Float): String = JSONObject()

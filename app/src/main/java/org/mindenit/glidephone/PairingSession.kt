@@ -33,6 +33,11 @@ internal class PairingSession(
 
     fun initiate() { initiateRequested = true }
 
+    @Volatile private var probeRequested = false
+
+    /** Find out whether the computer still knows this link; writing to a dead one ends it. */
+    fun probe() { probeRequested = true }
+
     override fun decide(accept: Boolean) { decision = accept }
 
     @Throws(IOException::class)
@@ -45,14 +50,20 @@ internal class PairingSession(
         var localProcessed = false
         var cancelledLocally = false
         var success = false
-        socket.soTimeout = 250
+        var refused = false
+        var timeout = 0
+        socket.keepAlive = true
         try {
             while (true) {
                 val now = SystemClock.elapsedRealtime()
                 val current = state
                 isPairing = current != null
+                // The read timeout is how fast a decision, or an own request, is noticed.
+                val wanted = if (current == null) IDLE_TIMEOUT_MS else PAIRING_TIMEOUT_MS
+                if (wanted != timeout) { timeout = wanted; socket.soTimeout = wanted }
                 if (current == null) {
                     decision = null
+                    if (probeRequested) { probeRequested = false; write(ProtocolPackets.heartbeat()) }
                     if (initiateRequested) {
                         initiateRequested = false
                         val timestamp = System.currentTimeMillis() / 1000
@@ -105,7 +116,11 @@ internal class PairingSession(
                 }
                 val message = PairingPacket.parse(line.toString(Charsets.UTF_8.name()))
                 line.reset()
-                if (message == null) continue // ignore non-pair traffic while untrusted
+                if (message == null) { // ignore non-pair traffic while untrusted
+                    // Only a computer that still thinks we are paired sends any: tell it once.
+                    if (state == null && !refused) { refused = true; write(PairingPacket.response(false)) }
+                    continue
+                }
                 val active = state
                 val at = SystemClock.elapsedRealtime()
                 if (active == null) {
@@ -168,5 +183,7 @@ internal class PairingSession(
 
     private companion object {
         const val MAX_CLOCK_SKEW_SECONDS = 1_800L
+        const val IDLE_TIMEOUT_MS = 1_000
+        const val PAIRING_TIMEOUT_MS = 250
     }
 }

@@ -25,7 +25,7 @@ internal object IdentityPacket {
     }
 
     /** Glide extensions version we announce (must match glide-phone-desktop's GLIDE_PROTOCOL). */
-    const val GLIDE_PROTOCOL = 2
+    const val GLIDE_PROTOCOL = 3
 
     fun encode(id: String, name: String, tcpPort: Int? = null, targetDeviceId: String? = null, targetProtocolVersion: Int? = null): String {
         require(validId.matches(id))

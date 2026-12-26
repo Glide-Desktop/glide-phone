@@ -9,6 +9,7 @@ import android.view.HapticFeedbackConstants
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.PointerEventType
@@ -275,12 +276,12 @@ internal fun TouchpadSurface(out: TouchpadOutput, modifier: Modifier, content: @
     GyroMouse(out, settings)
 }
 
-/** Gyroscope mouse from MousePadActivity.onSensorChanged, active while the pad is shown. */
+/** Gyroscope mouse from MousePadActivity.onSensorChanged, active while the pad is shown on screen. */
 @Composable
 private fun GyroMouse(out: TouchpadOutput, settings: MousepadSettings) {
     val context = LocalContext.current
     if (!settings.gyroMouse) return
-    DisposableEffect(out) {
+    LifecycleResumeEffect(out, settings) {
         val manager = context.getSystemService(SensorManager::class.java)
         val sensor = manager?.getDefaultSensor(Sensor.TYPE_GYROSCOPE)
         val factor = settings.gyroSensitivity / 100f
@@ -295,7 +296,7 @@ private fun GyroMouse(out: TouchpadOutput, settings: MousepadSettings) {
             }
         }
         if (sensor != null) manager.registerListener(listener, sensor, SensorManager.SENSOR_DELAY_GAME)
-        onDispose { manager?.unregisterListener(listener) }
+        onPauseOrDispose { manager?.unregisterListener(listener) }
     }
 }
 

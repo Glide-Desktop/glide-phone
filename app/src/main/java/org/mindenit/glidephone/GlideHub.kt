@@ -149,6 +149,8 @@ internal object GlideHub {
                 if (shown == PairingConnector.Event.Connecting || shown is PairingConnector.Event.Verify) pairingEvent = event
                 RemoteNotifications.cancel(context, "pair-${event.id}")
                 GlideService.refresh(context)
+                GlideKeyboardService.instance?.updateStatus()
+                if (android.os.Build.VERSION.SDK_INT >= 30) RunCommandControlsService.refresh()
             }
             is PairingConnector.Event.Disconnected -> {
                 connectedDevices = connectedDevices.filterNot { it.id == event.id }
@@ -166,6 +168,8 @@ internal object GlideHub {
                 val shown = pairingEvent
                 if (shown is PairingConnector.Event.Connected && shown.id == event.id) pairingEvent = event
                 GlideService.refresh(context)
+                GlideKeyboardService.instance?.updateStatus()
+                if (android.os.Build.VERSION.SDK_INT >= 30) RunCommandControlsService.refresh()
             }
             is PairingConnector.Event.RingRequest -> {
                 ringingFrom = event.name
@@ -180,14 +184,8 @@ internal object GlideHub {
                 )
             }
             is PairingConnector.Event.ComputerFiles -> computerFiles = event
-            is PairingConnector.Event.FileReceived -> {
-                lastFile = event
-                RemoteNotifications.post(
-                    context, "file-${System.currentTimeMillis()}", "Glide Phone",
-                    if (event.success) "Файл отримано" else "Не вдалося отримати файл",
-                    if (event.success) "${event.fileName} збережено в «Завантаження»" else event.fileName
-                )
-            }
+            // TransferNotifications.finished tells the user.
+            is PairingConnector.Event.FileReceived -> lastFile = event
             is PairingConnector.Event.PeerBattery -> {
                 val before = peerBatteries[event.id]
                 peerBatteries = peerBatteries + (event.id to Pair(event.charge, event.charging))
@@ -241,7 +239,7 @@ internal object GlideHub {
             }
             is PairingConnector.Event.VolumeSinks -> {
                 volumeSinks = volumeSinks + (event.id to event.sinks)
-                RemoteMediaNotification.update(context)
+                RemoteMediaNotification.updateVolume(context)
             }
             is PairingConnector.Event.KeyboardState ->
                 keyboardDisabled = if (event.enabled) keyboardDisabled - event.id else keyboardDisabled + event.id

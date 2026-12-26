@@ -94,7 +94,7 @@ class ProtocolLoopbackTest {
         val (atA, atB) = handshakePair(a, b)
         val delivered = AtomicInteger()
         val connection = TrustedConnection(
-            atA, a, TrustedPeerStore(context, storeA), { false }, { null }
+            atA, a, TrustedPeerStore(context, storeA)
         ) { _, _ -> delivered.incrementAndGet() }
         val runner = pool.submit { runCatching { connection.run { true } } }
         try {
@@ -110,6 +110,28 @@ class ProtocolLoopbackTest {
             atA.socket.close()
             atB.socket.close()
             runner.get(5, TimeUnit.SECONDS)
+        }
+    }
+
+    @Test
+    fun aComputerThatStillThinksItIsPairedIsToldOnce() {
+        val a = identity("forgot-a")
+        val b = identity("forgot-b")
+        val (atA, atB) = handshakePair(a, b)
+        pool.submit { runCatching { PairingSession(atA, a, TrustedPeerStore(context, storeA)).run({}, {}) } }
+        try {
+            atB.socket.soTimeout = 5_000
+            repeat(2) { atB.socket.outputStream.write(ProtocolPackets.heartbeat().toByteArray()) }
+            // The answer to a refused old request marks the end of the first two.
+            atB.socket.outputStream.write(PairingPacket.request(System.currentTimeMillis() / 1000 - 3 * 3600, pairId = 7).toByteArray())
+            atB.socket.outputStream.flush()
+            val reader = atB.socket.inputStream.bufferedReader()
+            val told = requireNotNull(PairingPacket.parse(reader.readLine()))
+            assertFalse(told.accepted)
+            assertEquals(null, told.pairId)
+            assertEquals(7L, requireNotNull(PairingPacket.parse(reader.readLine())).pairId)
+        } finally {
+            atA.socket.close(); atB.socket.close()
         }
     }
 

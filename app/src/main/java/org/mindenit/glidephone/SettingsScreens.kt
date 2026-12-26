@@ -45,7 +45,7 @@ internal fun NetworkDetail(connector: PairingConnector?) {
         hasPermission = settings.hasSsidPermission
         allAllowed = settings.allNetworksAllowed
     }
-    fun changed() = connector?.networkSettingsChanged()
+    fun changed() = connector?.refreshAdvertise()
 
     Body("Додайте комп’ютери за адресою, якщо їх не видно автоматично (наприклад, через VPN чи іншу підмережу).")
     Spacer(Modifier.height(16.dp))

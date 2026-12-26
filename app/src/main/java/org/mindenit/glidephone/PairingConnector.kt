@@ -14,7 +14,6 @@ import java.net.DatagramPacket
 import java.net.DatagramSocket
 import java.net.InetAddress
 import java.net.InetSocketAddress
-import java.net.NetworkInterface
 import java.net.ServerSocket
 import java.net.Socket
 import java.util.concurrent.ArrayBlockingQueue
@@ -171,20 +170,7 @@ internal class PairingConnector(context: Context, private val onEvent: (Event) -
     private val networkCallback = object : android.net.ConnectivityManager.NetworkCallback() {
         override fun onAvailable(network: android.net.Network) {
             if (defaultNetwork.available(network)) closeNetworkConnections()
-            main.postDelayed({
-                if (!advertising.get()) return@postDelayed
-                broadcastNow()
-                io.runCatching {
-                    execute {
-                        if (networkSettings.isTrustedNetwork) {
-                            server?.takeIf { !it.isClosed }?.let { mdns.startAnnouncing(it.localPort) }
-                            mdns.rediscover()
-                        } else {
-                            mdns.stop()
-                        }
-                    }
-                }
-            }, 2_000)
+            main.postDelayed({ refreshAdvertise() }, 2_000)
         }
 
         override fun onLost(network: android.net.Network) {
@@ -222,7 +208,7 @@ internal class PairingConnector(context: Context, private val onEvent: (Event) -
     fun setDeviceName(name: String) {
         deviceName = name
         if (advertising.get()) {
-            broadcastNow()
+            announceNow.release()
             server?.takeIf { !it.isClosed }?.let { mdns.reannounce(it.localPort) }
         }
     }
@@ -297,10 +283,10 @@ internal class PairingConnector(context: Context, private val onEvent: (Event) -
         runCatching { ConnectivityReporter.start(app) { packet -> broadcastPacket(packet) } }
     }
 
-    /** Apply changed network settings (custom hosts, trusted networks). */
-    fun networkSettingsChanged() {
+    /** Announce again at once and look for computers (e.g. the user opened the devices screen or changed the network settings). */
+    fun refreshAdvertise() {
         if (!advertising.get()) return
-        broadcastNow()
+        announceNow.release()
         try {
             io.execute {
                 val port = server?.takeIf { !it.isClosed }?.localPort ?: return@execute
@@ -310,13 +296,13 @@ internal class PairingConnector(context: Context, private val onEvent: (Event) -
         }
     }
 
-    /** Re-broadcast immediately (e.g. when the user opens the devices screen). */
-    fun refreshAdvertise() {
-        if (advertising.get()) broadcastNow()
-    }
+    /** Wakes [serverLoop] to announce the phone at once, and often again for a while. */
+    private val announceNow = java.util.concurrent.Semaphore(0)
+    private val announceAfterLoss = Runnable { announceNow.release() }
 
     private fun serverLoop() {
         var first = true
+        var round = 0
         while (advertising.get()) {
             if (server?.isClosed != false) {
                 val listener = runCatching { openListener() }.getOrNull()
@@ -347,8 +333,11 @@ internal class PairingConnector(context: Context, private val onEvent: (Event) -
             if (first || (connections.isEmpty() && pending.isEmpty()) || away.isNotEmpty()) {
                 broadcastNow(away.mapNotNull { it.lastAddress })
             }
-            first = false
-            try { Thread.sleep(BROADCAST_INTERVAL_MS) } catch (_: InterruptedException) { break }
+            // Less and less often while nothing changes: whoever comes back announces itself too.
+            val pause = if (server == null || udp == null) PeerNetwork.ANNOUNCE_INTERVAL_MS else PeerNetwork.announceDelayMs(round)
+            first = try { announceNow.tryAcquire(pause, TimeUnit.MILLISECONDS) } catch (_: InterruptedException) { break }
+            announceNow.drainPermits()
+            round = if (first) 0 else round + 1
         }
     }
 
@@ -399,7 +388,16 @@ internal class PairingConnector(context: Context, private val onEvent: (Event) -
                 // We own UDP 1716 (a unicast identity reaches only one socket): feed the device list.
                 val seen = NearbyDiscovery.Candidate(peer.id, peer.name, address.hostAddress.orEmpty(), peer.tcpPort ?: 1716, peer.version, peer.isGlide)
                 udpListeners.forEach { listener -> runCatching { listener(seen) } }
-                if (connections.containsKey(peer.id) || pending.containsKey(peer.id)) continue
+                if (connections.containsKey(peer.id) || pending.containsKey(peer.id)) {
+                    // Maybe it restarted: a packet on a link that it no longer knows ends that link.
+                    pending[peer.id]?.session?.probe()
+                    connections[peer.id]?.let { link ->
+                        enqueue { if (!link.sendRaw(ProtocolPackets.heartbeat())) link.pending.socket.close() }
+                        // Or it moved to another address: without a link it opens a new one, which replaces this one.
+                        sendIdentityTo(address)
+                    }
+                    continue
+                }
                 if (!peer.isGlide) {
                     // This app talks to Glide Phone desktops only; tell the user why it isn't listed.
                     if (refusedPeers.size < MAX_REFUSED && refusedPeers.put(peer.id, peer.name) == null) emit(Event.PeersChanged)
@@ -530,7 +528,7 @@ internal class PairingConnector(context: Context, private val onEvent: (Event) -
         }
     }
 
-    private fun broadcastNow(extra: List<String> = emptyList()) {
+    private fun broadcastNow(extra: List<String>) {
         val port = server?.takeIf { !it.isClosed }?.localPort ?: return
         try {
             io.execute {
@@ -543,7 +541,8 @@ internal class PairingConnector(context: Context, private val onEvent: (Event) -
                     // Paired computers that are away get one at their last address too.
                     val last = extra.mapNotNull { runCatching { InetAddress.getByName(it) }.getOrNull() }
                         .filter { it.isPrivateLan() }
-                    val targets = (if (networkSettings.isTrustedNetwork) broadcastTargets() else emptyList()) + custom + last
+                    val targets = PeerNetwork.announceTargets(PeerNetwork.links(), networkSettings.isTrustedNetwork, last) + custom
+                    if (targets.isEmpty()) return@execute
                     DatagramSocket().use { udp ->
                         udp.broadcast = true
                         targets.forEach { addr ->
@@ -569,19 +568,6 @@ internal class PairingConnector(context: Context, private val onEvent: (Event) -
             }
         } catch (_: RejectedExecutionException) {
         }
-    }
-
-    private fun broadcastTargets(): List<InetAddress> {
-        val list = mutableListOf<InetAddress>()
-        runCatching { list.add(InetAddress.getByName("255.255.255.255")) }
-        runCatching {
-            NetworkInterface.getNetworkInterfaces().toList().forEach { nif ->
-                if (nif.isUp && !nif.isLoopback) {
-                    nif.interfaceAddresses.forEach { ia -> ia.broadcast?.let { list.add(it) } }
-                }
-            }
-        }
-        return list.distinctBy { it.hostAddress }
     }
 
     // ---- Pairing ----
@@ -762,23 +748,16 @@ internal class PairingConnector(context: Context, private val onEvent: (Event) -
     ) {
         val id = handshake.peer.id
         val name = handshake.peer.name
-        val preferences = SetupPreferences(app)
         val connection = TrustedConnection(
             handshake, identity, trusted,
-            batteryEnabled = {
-                FeatureId.BATTERY.key in preferences.selectedFeatures() && plugins.isEnabled(id, DevicePlugin.BATTERY)
-            },
-            readBattery = {
-                app.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
-                    ?.let(BatterySnapshot::fromIntent)
-            },
             onPacketReceived = { type, body -> handleIncomingPacket(id, name, type, body) }
         )
         connections.put(id, connection)?.let { old -> runCatching { old.pending.socket.close() } }
         if (target == null) target = id
+        updateWatchers()
         NotificationBridge.attach(this, app)
         emit(Event.Connected(id, name))
-        greetPeer(connection)
+        DevicePlugin.entries.forEach { plugin -> pluginCreated(connection, plugin) }
         android.util.Log.i(LOG_TAG, "connected to $id")
         try {
             connection.run { !closed.get() && connections[id] === connection }
@@ -794,18 +773,59 @@ internal class PairingConnector(context: Context, private val onEvent: (Event) -
                 artSupport.remove(id)
                 stopSftp(id)
                 if (target == id) target = connections.keys.firstOrNull()
-                if (connections.isEmpty()) NotificationBridge.detach(this)
+                updateWatchers()
                 emit(Event.Disconnected(id))
+                main.removeCallbacks(announceAfterLoss)
+                main.postDelayed(announceAfterLoss, LOSS_ANNOUNCE_DELAY_MS)
             }
         }
     }
 
-    /** Initial state exchange right after a trusted connection comes up. */
-    private fun greetPeer(connection: TrustedConnection) {
-        runCatching { MediaControl.start(app) { packet -> broadcastPacket(packet) } }
-        runCatching { PhoneVolume.start(app) { packet -> broadcastPacket(packet) } }
-        DevicePlugin.entries.forEach { plugin -> pluginCreated(connection, plugin) }
+    /** Runs what only serves connected computers while there is one. Called after each change of [connections]. */
+    private fun updateWatchers() {
+        synchronized(batteryReceiver) { watch(connections.isNotEmpty() && !closed.get()) }
     }
+
+    private fun watch(wanted: Boolean) {
+        if (wanted) {
+            runCatching { MediaControl.start(app) { packet -> broadcastPacket(packet) } }
+            runCatching { PhoneVolume.start(app) { packet -> broadcastPacket(packet) } }
+            if (!watchingBattery) {
+                watchingBattery = true
+                lastBattery = app.registerReceiver(batteryReceiver, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+                    ?.let(BatterySnapshot::fromIntent)
+            }
+        } else {
+            NotificationBridge.detach(this)
+            runCatching { MediaControl.stop(app) }
+            runCatching { PhoneVolume.stop(app) }
+            if (watchingBattery) {
+                watchingBattery = false
+                app.unregisterReceiver(batteryReceiver)
+            }
+        }
+    }
+
+    private var watchingBattery = false
+    @Volatile private var lastBattery: BatterySnapshot? = null
+
+    /** Android repeats this broadcast for temperature and voltage as well; computers get the changes they can see. */
+    private val batteryReceiver = object : android.content.BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            val battery = BatterySnapshot.fromIntent(intent) ?: return
+            if (battery == lastBattery) return
+            lastBattery = battery
+            if (FeatureId.BATTERY.key in SetupPreferences(app).selectedFeatures()) broadcastPacket(battery.packet())
+        }
+    }
+
+    private fun currentBattery(): BatterySnapshot? {
+        if (FeatureId.BATTERY.key !in SetupPreferences(app).selectedFeatures()) return null
+        return app.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))?.let(BatterySnapshot::fromIntent)
+    }
+
+    /** Tells every computer the battery, after the user has switched that on. */
+    fun broadcastBattery() { currentBattery()?.let { broadcastPacket(it.packet()) } }
 
     /** What each plugin sends from its onCreate, for one device. */
     private fun pluginCreated(connection: TrustedConnection, plugin: DevicePlugin) {
@@ -813,7 +833,7 @@ internal class PairingConnector(context: Context, private val onEvent: (Event) -
         if (!plugins.isEnabled(id, plugin)) return
         fun send(packet: String) {
             val type = runCatching { JSONObject(packet).optString("type") }.getOrNull() ?: return
-            if (type in connection.pending.peer.incomingCapabilities && plugins.allowsSending(id, type)) connection.send(packet)
+            if (type in connection.pending.peer.incomingCapabilities && plugins.allowsSending(id, type)) connection.send(packet, type)
         }
         enqueue {
             when (plugin) {
@@ -823,6 +843,7 @@ internal class PairingConnector(context: Context, private val onEvent: (Event) -
                 DevicePlugin.RECEIVE_NOTIFICATIONS -> send(JSONObject().put("id", System.currentTimeMillis())
                     .put("type", ProtocolPackets.TYPE_NOTIFICATION_REQUEST)
                     .put("body", JSONObject().put("request", true)).toString() + "\n")
+                DevicePlugin.BATTERY -> currentBattery()?.let { send(it.packet()) }
                 DevicePlugin.CONNECTIVITY -> runCatching { ConnectivityReporter.reportPacket(app)?.let(::send) }
                 DevicePlugin.MPRIS_RECEIVER -> runCatching {
                     send(MediaControl.playerListPacket(app))
@@ -1503,7 +1524,7 @@ internal class PairingConnector(context: Context, private val onEvent: (Event) -
             (FeatureId.NOTIFICATIONS.key !in SetupPreferences(app).selectedFeatures() ||
                 app.packageName !in androidx.core.app.NotificationManagerCompat.getEnabledListenerPackages(app))) return false
         return enqueue {
-            if (connections[connection.pending.peer.id] === connection && !connection.send(packetJson)) {
+            if (connections[connection.pending.peer.id] === connection && !connection.send(packetJson, packetType)) {
                 runCatching { connection.pending.socket.close() }
             }
         }
@@ -1609,9 +1630,11 @@ internal class PairingConnector(context: Context, private val onEvent: (Event) -
 
     /**
      * Send [json] to one device with [bytes] attached as its payload (top-level payloadSize
-     * and payloadTransferInfo). Returns false when the packet could not be queued.
+     * and payloadTransferInfo), or without them if they are no longer [needed] when its turn
+     * comes. Returns false when the packet could not be queued.
      */
     private fun sendWithPayload(deviceId: String, json: JSONObject, bytes: ByteArray, acceptTimeoutMs: Int,
+                                needed: () -> Boolean = { true },
                                 onDone: (fetched: Boolean) -> Unit = {}): Boolean {
         val connection = connections[deviceId] ?: return false
         // One small payload at a time per device, so a burst (e.g. resending every
@@ -1620,7 +1643,7 @@ internal class PairingConnector(context: Context, private val onEvent: (Event) -
         return try {
             queue.execute {
                 if (connections[deviceId] !== connection) return@execute
-                val handle = runCatching {
+                val handle = if (!needed()) null else runCatching {
                     SharePayload.serve(LocalIdentity().loadOrCreate(), connection.pending.certificate,
                         java.io.ByteArrayInputStream(bytes), bytes.size.toLong(), acceptTimeoutMs = acceptTimeoutMs)
                 }.getOrNull()
@@ -1666,11 +1689,12 @@ internal class PairingConnector(context: Context, private val onEvent: (Event) -
             json.getJSONObject("body").put("payloadHash", iconHash)
             // Already has this icon, or never fetches icons (each unfetched one would hold
             // the device's payload queue for the whole accept timeout).
-            if (sent[key] == iconHash || (iconMisses[id] ?: 0) >= MAX_ICON_MISSES) {
+            val needed = { sent[key] != iconHash && (iconMisses[id] ?: 0) < MAX_ICON_MISSES }
+            if (!needed()) {
                 if (sendPacketTo(id, json.toString() + "\n")) any = true
                 return@forEach
             }
-            if (sendWithPayload(id, json, icon, ICON_ACCEPT_TIMEOUT_MS) { fetched ->
+            if (sendWithPayload(id, json, icon, ICON_ACCEPT_TIMEOUT_MS, needed) { fetched ->
                     if (fetched) {
                         sent[key] = iconHash
                         iconMisses.remove(id)
@@ -1688,12 +1712,7 @@ internal class PairingConnector(context: Context, private val onEvent: (Event) -
         else ProtocolPackets.ping(message)
     )
 
-    fun sendBattery(): Boolean {
-        if (FeatureId.BATTERY.key !in SetupPreferences(app).selectedFeatures()) return false
-        val battery = app.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
-            ?.let(BatterySnapshot::fromIntent)
-        return if (battery != null) sendPacket(battery.packet()) else false
-    }
+    fun sendBattery(): Boolean = currentBattery()?.let { sendPacket(it.packet()) } ?: false
 
     /** Send one file to the target device (see [sendFiles]). */
     fun sendFile(uri: android.net.Uri): Boolean = sendFiles(listOf(uri))
@@ -1753,7 +1772,7 @@ internal class PairingConnector(context: Context, private val onEvent: (Event) -
                 val packet = ProtocolPackets.shareFile(
                     file.name, file.size, payload.port, files.size, total, file.lastModified, open && files.size == 1
                 )
-                if (!connection.send(packet)) { payload.cancel(); error("send failed") }
+                if (!connection.send(packet, ProtocolPackets.TYPE_SHARE_REQUEST)) { payload.cancel(); error("send failed") }
                 // Wait for the computer to fetch it, giving up if the user cancels.
                 val deadline = android.os.SystemClock.elapsedRealtime() + PAYLOAD_TIMEOUT_MS
                 while (!payload.isDone && android.os.SystemClock.elapsedRealtime() < deadline) {
@@ -1817,7 +1836,7 @@ internal class PairingConnector(context: Context, private val onEvent: (Event) -
     }
 
     private companion object {
-        const val BROADCAST_INTERVAL_MS = 15_000L
+        const val LOSS_ANNOUNCE_DELAY_MS = 5_000L
         const val CONNECT_TIMEOUT_MS = 20_000L
         const val DIAL_INTERVAL_MS = 3_000L
         const val MAX_DIALS = 8

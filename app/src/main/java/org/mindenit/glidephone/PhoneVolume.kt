@@ -52,6 +52,7 @@ internal object PhoneVolume {
         val audio = audio(context) ?: return null
         val stream = STREAMS.firstOrNull { it.name == body.optString("name") }
         if (stream != null) {
+            lastSent = null // only this computer gets the answer below
             // Ringer and notification volumes can be refused while Do Not Disturb is on.
             if (body.has("volume")) runCatching {
                 val max = audio.getStreamMaxVolume(stream.type)
@@ -67,6 +68,10 @@ internal object PhoneVolume {
     }
 
     private var receiver: BroadcastReceiver? = null
+    private var observer: android.database.ContentObserver? = null
+    private var flush: Runnable? = null
+    /** The sinks last sent to every computer. */
+    @Volatile private var lastSent: String? = null
     private val handler = Handler(Looper.getMainLooper())
 
     /** Sends the list again when a volume changes on the phone (its buttons, other apps). */
@@ -74,8 +79,12 @@ internal object PhoneVolume {
         if (receiver != null) return
         val app = context.applicationContext
         val flush = Runnable {
+            val packet = sinkListPacket(app) ?: return@Runnable
+            val sinks = JSONObject(packet).getJSONObject("body").toString()
+            if (sinks == lastSent) return@Runnable
+            lastSent = sinks
             android.util.Log.i("GlideLink", "phone volume changed; telling the computer")
-            sinkListPacket(app)?.let(send)
+            send(packet)
         }
         val listener = object : BroadcastReceiver() {
             override fun onReceive(context: Context, intent: Intent) {
@@ -86,13 +95,14 @@ internal object PhoneVolume {
         }
         // The volume levels live in Settings.System, which notifies observers on every change
         // (the system's VOLUME_CHANGED_ACTION broadcast isn't delivered to apps everywhere).
+        val changes = object : android.database.ContentObserver(handler) {
+            override fun onChange(selfChange: Boolean, uri: android.net.Uri?) {
+                // The same table holds the screen brightness and much else.
+                if (uri?.lastPathSegment?.startsWith("volume_") != false) listener.onReceive(app, Intent())
+            }
+        }
         runCatching {
-            app.contentResolver.registerContentObserver(android.provider.Settings.System.CONTENT_URI, true,
-                object : android.database.ContentObserver(handler) {
-                    override fun onChange(selfChange: Boolean) {
-                        listener.onReceive(app, Intent())
-                    }
-                })
+            app.contentResolver.registerContentObserver(android.provider.Settings.System.CONTENT_URI, true, changes)
         }
         val filter = IntentFilter("android.media.VOLUME_CHANGED_ACTION")
         runCatching {
@@ -100,6 +110,20 @@ internal object PhoneVolume {
             else app.registerReceiver(listener, filter)
         }
         receiver = listener
+        observer = changes
+        this.flush = flush
+    }
+
+    /** Stop watching: no computer is left to tell. */
+    fun stop(context: Context) {
+        val app = context.applicationContext
+        observer?.let { runCatching { app.contentResolver.unregisterContentObserver(it) } }
+        receiver?.let { runCatching { app.unregisterReceiver(it) } }
+        flush?.let(handler::removeCallbacks)
+        observer = null
+        receiver = null
+        flush = null
+        lastSent = null
     }
 
     private fun packet(body: JSONObject): String = JSONObject()

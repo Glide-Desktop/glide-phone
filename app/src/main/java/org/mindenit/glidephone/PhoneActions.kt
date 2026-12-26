@@ -6,7 +6,11 @@ import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
 import android.media.AudioManager
 import android.os.Build
+import android.os.Handler
+import android.os.HandlerThread
 import org.json.JSONObject
+import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.TimeUnit
 
 /**
  * Glide only: actions the computer can run on the phone, the counterpart of the phone running
@@ -20,15 +24,30 @@ internal object PhoneActions {
         GlideAccessibilityService.instance?.performGlobalAction(action) == true
     }
 
-    private var torchOn = false
+    /** Whether the torch of camera [id] is lit now, whoever switched it on. */
+    private fun torchLit(cameras: CameraManager, id: String): Boolean {
+        val lit = ArrayBlockingQueue<Boolean>(1)
+        val callback = object : CameraManager.TorchCallback() {
+            override fun onTorchModeChanged(cameraId: String, enabled: Boolean) {
+                if (cameraId == id) lit.offer(enabled)
+            }
+        }
+        val thread = HandlerThread("GlideTorch").apply { start() }
+        cameras.registerTorchCallback(callback, Handler(thread.looper))
+        return try {
+            lit.poll(500, TimeUnit.MILLISECONDS) == true
+        } finally {
+            cameras.unregisterTorchCallback(callback)
+            thread.quitSafely()
+        }
+    }
 
-    private fun torch(context: Context, on: Boolean): Boolean = runCatching {
+    private fun toggleTorch(context: Context): Boolean = runCatching {
         val cameras = context.getSystemService(CameraManager::class.java) ?: return false
         val id = cameras.cameraIdList.firstOrNull {
             cameras.getCameraCharacteristics(it).get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
         } ?: return false
-        cameras.setTorchMode(id, on)
-        torchOn = on
+        cameras.setTorchMode(id, !torchLit(cameras, id))
         true
     }.getOrDefault(false)
 
@@ -43,7 +62,7 @@ internal object PhoneActions {
             add(Action("screenshot", "Знімок екрана телефону", global(AccessibilityService.GLOBAL_ACTION_TAKE_SCREENSHOT)))
         }
         add(Action("notifications", "Відкрити сповіщення", global(AccessibilityService.GLOBAL_ACTION_NOTIFICATIONS)))
-        add(Action("torch", "Ліхтарик", { torch(it, !torchOn) }))
+        add(Action("torch", "Ліхтарик", ::toggleTorch))
         add(Action("vibrate", "Режим вібрації", { ringer(it, AudioManager.RINGER_MODE_VIBRATE) }))
         add(Action("sound", "Увімкнути звук дзвінка", { ringer(it, AudioManager.RINGER_MODE_NORMAL) }))
     }

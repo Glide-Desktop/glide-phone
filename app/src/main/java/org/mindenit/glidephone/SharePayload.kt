@@ -53,13 +53,12 @@ internal object SharePayload {
             var ok = false
             server.use {
                 try {
-                    val secure = acceptPinned(server, identity, peerCertificate, acceptTimeoutMs)
-                    source.use { input ->
+                    acceptPinned(server, identity, peerCertificate, acceptTimeoutMs).use { secure ->
                         val out = secure.outputStream
                         val buffer = ByteArray(64 * 1024)
                         var sent = 0L
                         while (true) {
-                            val read = input.read(buffer)
+                            val read = source.read(buffer)
                             if (read < 0) break
                             out.write(buffer, 0, read)
                             sent += read
@@ -69,7 +68,6 @@ internal object SharePayload {
                         out.flush()
                         ok = size < 0 || sent >= size
                     }
-                    runCatching { secure.close() }
                 } catch (_: Exception) {
                 }
             }
@@ -102,12 +100,12 @@ internal object SharePayload {
             .filterNot { it.isISOControl() }.trim().take(120).ifBlank { "glide-file" }
         // A file must say how big it is and fit, with room to spare: no endless download.
         if (size < 0 || size > freeBytes() - FREE_MARGIN_BYTES) return null
+        val raw = java.net.Socket()
         var secure: SSLSocket? = null
         var target: Pair<Uri?, java.io.OutputStream>? = null
         var complete = false
         var partialFile: java.io.File? = null
         return try {
-            val raw = java.net.Socket()
             raw.connect(InetSocketAddress(host, port), HANDSHAKE_TIMEOUT_MS)
             val context2 = SSLContext.getInstance("TLSv1.2")
             context2.init(arrayOf(IdentityKeyManager(identity)), arrayOf(PinnedServerCheck(peerCertificate)), null)
@@ -140,6 +138,7 @@ internal object SharePayload {
             null // includes a cancel thrown from onProgress
         } finally {
             runCatching { secure?.close() }
+            runCatching { raw.close() } // still open when the handshake failed
             // Never leave a truncated file behind.
             if (!complete) {
                 target?.first?.let { runCatching { context.contentResolver.delete(it, null, null) } }
@@ -165,9 +164,9 @@ internal object SharePayload {
         maxBytes: Int = 8 * 1024 * 1024
     ): ByteArray? {
         if (size > maxBytes) return null
+        val raw = java.net.Socket()
         var secure: SSLSocket? = null
         return try {
-            val raw = java.net.Socket()
             raw.connect(InetSocketAddress(host, port), HANDSHAKE_TIMEOUT_MS)
             val tls = SSLContext.getInstance("TLSv1.2")
             tls.init(arrayOf(IdentityKeyManager(identity)), arrayOf(PinnedServerCheck(peerCertificate)), null)
@@ -190,6 +189,7 @@ internal object SharePayload {
             null
         } finally {
             runCatching { secure?.close() }
+            runCatching { raw.close() }
         }
     }
 

@@ -18,6 +18,35 @@ internal object PeerNetwork {
         return if (nic.name.startsWith("wlan")) "та сама мережа Wi-Fi" else "та сама мережа"
     }
 
+    /** One address of this phone; [broadcast] is null on links without one, such as mobile data. */
+    class Link(val address: ByteArray, val prefix: Int, val broadcast: InetAddress?)
+
+    fun links(): List<Link> = runCatching {
+        NetworkInterface.getNetworkInterfaces()?.toList().orEmpty().flatMap { nic ->
+            // An interface may vanish while it is read.
+            runCatching {
+                if (!nic.isUp || nic.isLoopback) emptyList()
+                else nic.interfaceAddresses.map { Link(it.address.address, it.networkPrefixLength.toInt(), it.broadcast) }
+            }.getOrDefault(emptyList())
+        }
+    }.getOrDefault(emptyList())
+
+    /**
+     * Where to announce this phone: every local network if [broadcast], and the [last] addresses
+     * of absent computers that are on one of them. Nothing goes out over mobile data.
+     */
+    fun announceTargets(links: List<Link>, broadcast: Boolean, last: List<InetAddress>): List<InetAddress> {
+        val local = if (broadcast) links.mapNotNull { it.broadcast } else emptyList()
+        val everyone = if (local.isEmpty()) emptyList() else listOf(InetAddress.getByName("255.255.255.255"))
+        return (everyone + local + last.filter { peer -> links.any { inSubnet(peer.address, it.address, it.prefix) } }).distinct()
+    }
+
+    /** Pause after the [round]th announcement (from 0) while nothing changes: 15 s, doubling up to 5 min. */
+    fun announceDelayMs(round: Int): Long = (ANNOUNCE_INTERVAL_MS shl round.coerceIn(0, 5)).coerceAtMost(MAX_ANNOUNCE_INTERVAL_MS)
+
+    const val ANNOUNCE_INTERVAL_MS = 15_000L
+    private const val MAX_ANNOUNCE_INTERVAL_MS = 5L * 60 * 1000
+
     /** True when the first [prefix] bits of [a] and [b] match (same address family only). */
     fun inSubnet(a: ByteArray, b: ByteArray, prefix: Int): Boolean {
         if (a.size != b.size || prefix <= 0 || prefix > a.size * 8) return false

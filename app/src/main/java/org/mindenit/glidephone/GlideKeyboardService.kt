@@ -53,7 +53,11 @@ class GlideKeyboardService : InputMethodService() {
 
     fun updateStatus() {
         status?.post {
-            status?.text = if (GlideHub.connectedDevices.isNotEmpty()) "Glide Phone: підключено" else "Glide Phone: не підключено"
+            val connected = GlideHub.connectedDevices.isNotEmpty()
+            status?.text = if (connected) "Glide Phone: підключено" else "Glide Phone: не підключено"
+            // Typing on the computer does not count as using the phone.
+            if (connected && visible) window?.window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            else window?.window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         }
     }
 
@@ -61,7 +65,6 @@ class GlideKeyboardService : InputMethodService() {
         super.onStartInputView(info, restarting)
         visible = true
         updateStatus()
-        window?.window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         RemoteInput.keyboardAvailabilityChanged(this)
     }
 
@@ -125,7 +128,7 @@ class GlideKeyboardService : InputMethodService() {
                 "a" -> return connection.performContextMenuAction(android.R.id.selectAll)
             }
         }
-        connection.commitText(key, key.length)
+        connection.commitText(key, 1) // 1 is right after the text, however long it is
         return true
     }
 

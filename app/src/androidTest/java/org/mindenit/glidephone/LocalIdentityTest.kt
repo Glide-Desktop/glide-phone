@@ -24,6 +24,7 @@ class LocalIdentityTest {
     @Test
     fun identityPersistsAndCertificateMatchesPrivateKey() {
         val first = LocalIdentity(prefix).loadOrCreate()
+        LocalIdentity.forgetCached() // read it back from the keystore
         val second = LocalIdentity(prefix).loadOrCreate()
 
         assertEquals(first.id, second.id)

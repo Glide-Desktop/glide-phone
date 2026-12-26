@@ -5,6 +5,7 @@ import android.net.Uri
 import android.os.Build
 import android.os.ParcelFileDescriptor
 import android.provider.DocumentsContract
+import android.provider.DocumentsContract.Document
 import androidx.annotation.RequiresApi
 import androidx.documentfile.provider.DocumentFile
 import org.apache.sshd.common.file.FileSystemFactory
@@ -63,6 +64,8 @@ internal class SafFileSystemFactory(private val context: Context) : FileSystemFa
 internal class SafPath(fileSystem: SafFileSystem, var safUri: Uri?, root: String?, names: List<String>) :
     BasePath<SafPath, SafFileSystem>(fileSystem, root, names) {
     fun nameList(): List<String> = names
+    /** Set on the entries of a folder listing, so that each one is not asked about again. */
+    var listed: SafAttributes? = null
     override fun toRealPath(vararg options: LinkOption?): SafPath = normalize()
     override fun toUri(): URI = URI.create(safUri?.toString() ?: throw IllegalStateException("No document for $this"))
     fun document(context: Context): DocumentFile? = safUri?.let { DocumentFile.fromTreeUri(context, it) }
@@ -79,8 +82,8 @@ internal class SafFileSystem(provider: FileSystemProvider, private val roots: Ma
 
     private tailrec fun find(doc: DocumentFile, names: List<String>): DocumentFile? {
         if (names.isEmpty()) return doc
-        val next = doc.findFile(names.first()) ?: return null
-        return find(next, names.drop(1))
+        val next = children(context, doc.uri).firstOrNull { it.name == names.first() } ?: return null
+        return find(DocumentFile.fromTreeUri(context, next.uri) ?: return null, names.drop(1))
     }
 
     override fun create(root: String?, names: List<String>): SafPath {
@@ -100,7 +103,7 @@ private val SAF_PERMISSIONS get() = setOf(
 )
 
 @RequiresApi(Build.VERSION_CODES.O)
-private class SafAttributes(
+internal class SafAttributes(
     private val directory: Boolean, private val file: Boolean, private val size: Long, private val modified: Long
 ) : PosixFileAttributes {
     override fun lastModifiedTime(): FileTime = FileTime.fromMillis(modified)
@@ -116,6 +119,34 @@ private class SafAttributes(
     override fun group(): GroupPrincipal? = null
     override fun permissions(): Set<PosixFilePermission> = SAF_PERMISSIONS
 }
+
+@RequiresApi(Build.VERSION_CODES.O)
+private class SafDocument(val uri: Uri, val name: String?, val attributes: SafAttributes)
+
+/** The files in a folder, from one query. */
+@RequiresApi(Build.VERSION_CODES.O)
+private fun children(context: Context, folder: Uri): List<SafDocument> =
+    documents(context, folder, DocumentsContract.buildChildDocumentsUriUsingTree(folder, DocumentsContract.getDocumentId(folder)))
+
+/** Every document that [query] finds in the tree of [tree]; DocumentFile would ask once for each property of each file. */
+@RequiresApi(Build.VERSION_CODES.O)
+private fun documents(context: Context, tree: Uri, query: Uri): List<SafDocument> = runCatching {
+    val columns = arrayOf(Document.COLUMN_DOCUMENT_ID, Document.COLUMN_DISPLAY_NAME, Document.COLUMN_MIME_TYPE,
+        Document.COLUMN_SIZE, Document.COLUMN_LAST_MODIFIED)
+    context.contentResolver.query(query, columns, null, null, null)?.use { c ->
+        val index = columns.map(c::getColumnIndex)
+        fun text(column: Int) = index[column].takeIf { it >= 0 }?.let(c::getString)
+        fun number(column: Int) = index[column].takeIf { it >= 0 && !c.isNull(it) }?.let(c::getLong) ?: 0L
+        buildList {
+            while (c.moveToNext()) {
+                val type = text(2).orEmpty()
+                val directory = type == Document.MIME_TYPE_DIR
+                add(SafDocument(DocumentsContract.buildDocumentUriUsingTree(tree, text(0) ?: continue), text(1),
+                    SafAttributes(directory, !directory && type.isNotEmpty(), number(3), number(4))))
+            }
+        }
+    }
+}.getOrNull().orEmpty()
 
 @RequiresApi(Build.VERSION_CODES.O)
 internal class SafFileSystemProvider(private val context: Context, private val roots: Map<String, Uri>) : FileSystemProvider() {
@@ -175,10 +206,10 @@ internal class SafFileSystemProvider(private val context: Context, private val r
             roots.map { (name, uri) -> SafPath(p.fileSystem, uri, null, listOf(name)) }
         } else {
             val doc = p.document(context) ?: throw NoSuchFileException(p.toString())
-            doc.listFiles().mapNotNull { child ->
+            children(context, doc.uri).mapNotNull { child ->
                 val name = child.name ?: return@mapNotNull null
                 if (child.uri.path?.endsWith(".android_secure") == true) return@mapNotNull null
-                SafPath(p.fileSystem, child.uri, null, p.nameList() + name)
+                SafPath(p.fileSystem, child.uri, null, p.nameList() + name).apply { listed = child.attributes }
             }
         }
         return object : DirectoryStream<Path> {
@@ -225,7 +256,15 @@ internal class SafFileSystemProvider(private val context: Context, private val r
         }
         if (DocumentsContract.getTreeDocumentId(parentUri) == DocumentsContract.getTreeDocumentId(destParentUri)) {
             runCatching { DocumentsContract.moveDocument(context.contentResolver, sourceUri, parentUri, destParentUri) }
-                .getOrNull()?.let { from.safUri = it; return }
+                .getOrNull()?.let { moved ->
+                    from.safUri = moved
+                    // Moving keeps the name.
+                    val name = to.nameList().last()
+                    if (from.nameList().last() != name) {
+                        DocumentsContract.renameDocument(context.contentResolver, moved, name)?.let { from.safUri = it }
+                    }
+                    return
+                }
         }
         copy(from, to, *options)
         delete(from)
@@ -245,6 +284,7 @@ internal class SafFileSystemProvider(private val context: Context, private val r
             if (modes.any { it != AccessMode.READ }) throw AccessDeniedException("/")
             return
         }
+        if (modes.isEmpty() && p.listed != null) return
         val doc = p.document(context)?.takeIf { it.exists() } ?: throw NoSuchFileException(p.toString())
         modes.forEach {
             when (it) {
@@ -257,8 +297,9 @@ internal class SafFileSystemProvider(private val context: Context, private val r
 
     private fun attributes(p: SafPath): SafAttributes {
         if (p.isRoot()) return SafAttributes(true, false, 0, 0)
-        val doc = p.document(context)?.takeIf { it.exists() } ?: throw NoSuchFileException(p.toString())
-        return SafAttributes(doc.isDirectory, doc.isFile, doc.length(), doc.lastModified())
+        p.listed?.let { return it }
+        val uri = p.document(context)?.uri ?: throw NoSuchFileException(p.toString())
+        return documents(context, uri, uri).firstOrNull()?.attributes ?: throw NoSuchFileException(p.toString())
     }
 
     override fun <V : FileAttributeView> getFileAttributeView(path: Path, type: Class<V>, vararg options: LinkOption?): V? {

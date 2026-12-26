@@ -33,6 +33,8 @@ internal object TransferNotifications {
         private set
 
     private const val SHOWN = 5
+    private const val POST_INTERVAL_MS = 350L
+    @Volatile private var lastPost = 0L
 
     @Synchronized private fun track(transfer: Transfer) {
         transfers = (listOf(transfer) + transfers.filterNot { it.id == transfer.id }).take(SHOWN)
@@ -87,9 +89,12 @@ internal object TransferNotifications {
                  bytes: Long = -1, totalBytes: Long = -1) {
         // Progress fires per chunk: only a new percent or file reaches the UI.
         val shown = transfers.firstOrNull { it.id == id }
-        if (shown == null || shown.percent != percent || shown.fileIndex != fileIndex || shown.finished) {
-            track(Transfer(id, outgoing, device, fileName, fileIndex, fileCount, percent, bytes, totalBytes))
-        }
+        if (shown != null && shown.percent == percent && shown.fileIndex == fileIndex && !shown.finished) return
+        track(Transfer(id, outgoing, device, fileName, fileIndex, fileCount, percent, bytes, totalBytes))
+        // Android drops updates above about 5 a second per app, and then maybe the final one too.
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (shown != null && now - lastPost < POST_INTERVAL_MS) return
+        lastPost = now
         val title = if (outgoing) "Надсилання на «$device»" else "Отримання з «$device»"
         val text = if (fileCount > 1) "$fileName ($fileIndex з $fileCount)" else fileName
         post(context, id, base(context, title)

@@ -8,7 +8,9 @@ import android.content.Intent
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
+import android.os.HandlerThread
 import android.os.Looper
+import android.os.Process
 import android.os.SystemClock
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
@@ -69,9 +71,16 @@ internal object NotificationBridge {
         if (connector != null) wake(service)
     }
 
+    private val resend = Runnable { listener?.sendActiveNotifications() }
+
+    /** Sends everything again soon: a new link asks for it from several places at once. */
     fun refresh() {
-        handler.post { listener?.sendActiveNotifications() }
+        handler.removeCallbacks(resend)
+        handler.postDelayed(resend, RESEND_DELAY_MS)
     }
+
+    /** Whether a computer is connected. */
+    val attached: Boolean get() = connector != null
 
     /** Whether a computer was there to send it to. */
     fun send(packet: String, key: String? = null, icon: ByteArray? = null, iconHash: String? = null): Boolean =
@@ -79,6 +88,7 @@ internal object NotificationBridge {
 
     private val WAKE = Any()
     private const val WAKE_DELAY_MS = 5_000L
+    private const val RESEND_DELAY_MS = 300L
 
     /** Handle an incoming notification.action / notification.reply / notification.request packet. */
     fun handleIncoming(type: String, body: JSONObject) {
@@ -100,6 +110,8 @@ class GlideNotificationListener : NotificationListenerService() {
     private val announced: MutableSet<String> = ConcurrentHashMap.newKeySet()
     /** Posted while no computer was connected. */
     private val missed: MutableSet<String> = ConcurrentHashMap.newKeySet()
+    /** Removed while no computer was connected; it still shows them. */
+    private val dismissed: MutableSet<String> = ConcurrentHashMap.newKeySet()
 
     override fun onListenerConnected() {
         super.onListenerConnected()
@@ -111,7 +123,7 @@ class GlideNotificationListener : NotificationListenerService() {
     private fun setSpotify(running: Boolean) {
         if (RemoteMediaNotification.spotifyRunning == running) return
         RemoteMediaNotification.spotifyRunning = running
-        handler.post { RemoteMediaNotification.update(this) }
+        Handler(Looper.getMainLooper()).post { RemoteMediaNotification.update(this) }
     }
 
     override fun onListenerDisconnected() {
@@ -121,10 +133,13 @@ class GlideNotificationListener : NotificationListenerService() {
 
     override fun onDestroy() {
         NotificationBridge.disconnected(this)
+        worker.quitSafely()
         super.onDestroy()
     }
 
-    private val handler = Handler(Looper.getMainLooper())
+    /** Drawing and compressing the icons takes too long for the main thread. */
+    private val worker = HandlerThread("GlideNotifications", Process.THREAD_PRIORITY_BACKGROUND).apply { start() }
+    private val handler = Handler(worker.looper)
 
     private companion object {
         const val SPOTIFY = "com.spotify.music"
@@ -144,20 +159,29 @@ class GlideNotificationListener : NotificationListenerService() {
         active.remove(sbn.key)
         missed.remove(sbn.key)
         handler.removeCallbacksAndMessages(sbn.key)
-        if (announced.remove(sbn.key)) {
-            NotificationBridge.send(ProtocolPackets.notificationCancel(sbn.key))
-        }
+        // On the worker, so it cannot overtake the notification itself.
+        handler.post { if (sbn.key in announced) sendCancel(sbn.key) }
+    }
+
+    private fun sendCancel(key: String) {
+        announced.remove(key)
+        if (NotificationBridge.send(ProtocolPackets.notificationCancel(key))) dismissed.remove(key) else dismissed.add(key)
     }
 
     internal fun sendActiveNotifications() {
         // A bulk resend must not make the computer alert for every old notification again,
         // only for the recent ones that came while it was away.
-        runCatching {
-            activeNotifications?.forEach {
-                active[it.key] = it
+        val current = runCatching { activeNotifications }.getOrNull() ?: return
+        active.keys.retainAll(current.mapTo(HashSet()) { it.key })
+        current.forEach { active[it.key] = it }
+        handler.post {
+            current.filter { active.containsKey(it.key) }.forEach {
                 val recent = System.currentTimeMillis() - it.postTime < MISSED_ALERT_MS
-                publish(it, forceSilent = !(recent && it.key in missed))
+                runCatching { publish(it, forceSilent = !(recent && it.key in missed)) }
             }
+            // What went away unnoticed: while the computer was, or while Android had stopped this listener.
+            dismissed.removeAll(active.keys)
+            (announced + dismissed).filterNot(active::containsKey).forEach(::sendCancel)
         }
     }
 
@@ -215,6 +239,11 @@ class GlideNotificationListener : NotificationListenerService() {
             runCatching { packageManager.isPackageSuspended(sbn.packageName) }.getOrDefault(false)) return
         val filter = NotificationFilter(this)
         if (!filter.isEnabled(sbn.packageName)) return
+        if (!NotificationBridge.attached) {
+            // sendActiveNotifications sends it when a computer connects.
+            if (!forceSilent) missed.add(sbn.key)
+            return
+        }
         val hideContents = filter.blocksContents(sbn.packageName)
         // "Only alert while locked": still send, but silently while the phone is in use.
         val quiet = filter.alertOnlyWhenLocked &&

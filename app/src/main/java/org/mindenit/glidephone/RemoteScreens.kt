@@ -28,11 +28,14 @@ import androidx.compose.material.icons.outlined.SkipPrevious
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerId
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
@@ -235,7 +238,6 @@ internal fun DigitizerDetail(
     val prefs = remember { SetupPreferences(context) }
     var drawHeld by remember { mutableStateOf(false) }
     var fingerDown by remember { mutableStateOf(false) }
-    val drawHeldNow by rememberUpdatedState(drawHeld)
     Box(
         Modifier
             .fillMaxWidth()
@@ -248,9 +250,12 @@ internal fun DigitizerDetail(
                 // reports hover; a finger only moves the cursor unless "draw" is held.
                 awaitPointerEventScope {
                     var fingerDraws = false
+                    var active: PointerId? = null
                     while (true) {
                         val event = awaitPointerEvent(PointerEventPass.Main)
-                        val change = event.changes.firstOrNull() ?: continue
+                        // Follow one pointer; the finger that holds the draw button is consumed there.
+                        val change = event.changes.firstOrNull { it.id == active }
+                            ?: event.changes.firstOrNull { !it.isConsumed && !it.previousPressed } ?: continue
                         val x = change.position.x.roundToInt().coerceIn(0, this.size.width)
                         val y = change.position.y.roundToInt().coerceIn(0, this.size.height)
                         val finger = change.type == PointerType.Touch || change.type == PointerType.Mouse
@@ -258,7 +263,8 @@ internal fun DigitizerDetail(
                         fun pressure() = if (finger) (if (fingerDraws) 1.0 else 0.0) else change.pressure.toDouble().coerceIn(0.0, 1.0)
                         when {
                             change.pressed && !change.previousPressed -> {
-                                if (finger) { fingerDraws = drawHeldNow; fingerDown = true }
+                                active = change.id
+                                if (finger) { fingerDraws = drawHeld; fingerDown = true }
                                 stroke.clear()
                                 stroke.add(change.position)
                                 report(true, !finger, x, y, pressure(), rubber)
@@ -268,6 +274,7 @@ internal fun DigitizerDetail(
                                 report(null, null, x, y, pressure(), rubber)
                             }
                             change.previousPressed -> {
+                                active = null
                                 // A stylus lifted is still hovering; a finger leaves.
                                 report(!finger, false, null, null, null, null)
                                 if (finger) { fingerDown = false; fingerDraws = false }
@@ -327,16 +334,26 @@ internal fun DigitizerDetail(
     DigitizerSettings()
 }
 
+/** elapsedRealtime, moving on every second while [running] and the app is on screen. */
+@Composable
+internal fun tickingNow(running: Boolean): Long {
+    var now by remember { mutableLongStateOf(android.os.SystemClock.elapsedRealtime()) }
+    val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    LaunchedEffect(running, lifecycle) {
+        if (running) lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) {
+                now = android.os.SystemClock.elapsedRealtime()
+                kotlinx.coroutines.delay(1000)
+            }
+        }
+    }
+    return now
+}
+
 /** Position bar ticking once a second while playing (MprisNowPlayingFragment.positionSeek). */
 @Composable
 private fun MediaPosition(state: PairingConnector.MediaState, onSeek: (Long) -> Unit) {
-    var now by remember { mutableLongStateOf(android.os.SystemClock.elapsedRealtime()) }
-    LaunchedEffect(state.isPlaying) {
-        while (state.isPlaying) {
-            kotlinx.coroutines.delay(1000)
-            now = android.os.SystemClock.elapsedRealtime()
-        }
-    }
+    val now = tickingNow(state.isPlaying)
     var dragging by remember { mutableStateOf<Float?>(null) }
     val shown = dragging ?: state.currentPosition(now).toFloat()
     Column(Modifier.fillMaxWidth()) {

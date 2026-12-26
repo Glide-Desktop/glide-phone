@@ -62,7 +62,9 @@ class IncomingHandshakeTest {
                         }
                         paired.socket.use {
                             try {
-                                TrustedConnection(paired, phone, trustedPeers, { true }, { BatterySnapshot(63, true) }).run { true }
+                                val connection = TrustedConnection(paired, phone, trustedPeers)
+                                assertTrue(connection.send(BatterySnapshot(63, true).packet(), ProtocolPackets.TYPE_BATTERY))
+                                connection.run { true }
                                 fail("Expected unpair")
                             } catch (e: IOException) {
                                 assertEquals("Peer unpaired", e.message)

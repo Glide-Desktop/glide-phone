@@ -1,6 +1,7 @@
 package org.mindenit.glidephone
 
 import android.Manifest
+import android.content.BroadcastReceiver
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -45,6 +46,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -55,6 +57,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.compose.LifecycleStartEffect
 import org.mindenit.glidephone.ui.theme.AppTheme
 import org.mindenit.glidephone.ui.theme.ButtonShape
 import org.mindenit.glidephone.ui.theme.GlidePhoneTheme
@@ -186,6 +189,7 @@ private fun GlideApp() {
     val setFeature: (String, Boolean) -> Unit = { id, selected ->
         selectedFeatures = preferences.setFeatureSelected(id, selected)
         if (id == FeatureId.NOTIFICATIONS.key && selected) NotificationBridge.refresh()
+        if (id == FeatureId.BATTERY.key && selected) GlideHub.connectorIfCreated()?.broadcastBattery()
     }
     var step by rememberSaveable { mutableIntStateOf(0) }
     var tab by rememberSaveable { mutableIntStateOf(0) }
@@ -652,9 +656,7 @@ internal fun HomeScreen(
         }
         Spacer(Modifier.height(16.dp))
 
-        val phone = remember {
-            context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))?.let(BatterySnapshot::fromIntent)
-        }
+        val phone = phoneBattery()
         val peer = GlideHub.peerBatteries[selectedDevice.id]
         if (phone != null || peer != null) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -694,6 +696,22 @@ internal fun HomeScreen(
 
         ReceivedSection("Отримано з «${selectedDevice.name}»", actionLabel = "Файли") { onDetail(Detail.FILES) }
     }
+}
+
+/** This phone's battery, followed while the app is on screen. */
+@Composable
+private fun phoneBattery(): BatterySnapshot? {
+    val context = LocalContext.current
+    val filter = IntentFilter(Intent.ACTION_BATTERY_CHANGED)
+    var battery by remember { mutableStateOf(context.registerReceiver(null, filter)?.let(BatterySnapshot::fromIntent)) }
+    LifecycleStartEffect(context) {
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context, intent: Intent) { battery = BatterySnapshot.fromIntent(intent) }
+        }
+        context.registerReceiver(receiver, filter)
+        onStopOrDispose { context.unregisterReceiver(receiver) }
+    }
+    return battery
 }
 
 @Composable
@@ -753,13 +771,7 @@ private fun NowPlayingCard(connector: PairingConnector, deviceId: String, onOpen
     LaunchedEffect(deviceId) { connector.requestMediaPlayers() }
     LaunchedEffect(player) { if (player != null) connector.requestMediaState(player) }
     val state = player?.let { GlideHub.mediaStates[GlideHub.mediaKey(deviceId, it)] } ?: return
-    var now by remember { mutableLongStateOf(android.os.SystemClock.elapsedRealtime()) }
-    LaunchedEffect(state.isPlaying) {
-        while (state.isPlaying) {
-            kotlinx.coroutines.delay(1000)
-            now = android.os.SystemClock.elapsedRealtime()
-        }
-    }
+    val now = tickingNow(state.isPlaying)
     Spacer(Modifier.height(16.dp))
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(12.dp)) {
@@ -797,9 +809,8 @@ private fun NowPlayingCard(connector: PairingConnector, deviceId: String, onOpen
 @Composable
 internal fun AlbumArt(state: PairingConnector.MediaState?, size: Dp) {
     val artBytes = state?.albumArtUrl?.takeIf { it.isNotEmpty() }?.let { GlideHub.mediaArt[it] }
-    val art = remember(artBytes) {
-        artBytes?.let { runCatching { android.graphics.BitmapFactory.decodeByteArray(it, 0, it.size)?.asImageBitmap() }.getOrNull() }
-    }
+    val px = with(LocalDensity.current) { size.roundToPx() }
+    val art = remember(artBytes, px) { artBytes?.let { decodeCover(it, px)?.asImageBitmap() } }
     val shape = if (size > 64.dp) MaterialTheme.shapes.medium else MaterialTheme.shapes.small
     if (art != null) {
         androidx.compose.foundation.Image(
@@ -1126,7 +1137,12 @@ private fun DeviceDiscoverySection(
             discovery.start()
         }
     }
-    DisposableEffect(discovery) { onDispose { discovery.stop() } }
+    // A search holds the multicast lock: pause it while the app is off screen.
+    var paused by remember { mutableStateOf(false) }
+    LifecycleStartEffect(discovery) {
+        if (paused) { paused = false; discovery.start() }
+        onStopOrDispose { paused = searching; discovery.stop() }
+    }
 
     fun needsPermission() = Build.VERSION.SDK_INT >= 37 &&
         ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_LOCAL_NETWORK) != PackageManager.PERMISSION_GRANTED
@@ -1135,6 +1151,7 @@ private fun DeviceDiscoverySection(
         if (needsPermission()) permission.launch(Manifest.permission.ACCESS_LOCAL_NETWORK)
         else {
             permissionDenied = false
+            connector.refreshAdvertise()
             discovery.start()
         }
     }
@@ -1599,7 +1616,7 @@ private fun DetailScreen(
                     GroupLabel("Програми")
                     NotificationFilterSection()
                 }
-                Detail.BATTERY -> BatteryDetail(context, connector, peerBattery, selectedFeatures, onFeatureChange)
+                Detail.BATTERY -> BatteryDetail(connector, peerBattery, selectedFeatures, onFeatureChange)
             }
             Spacer(Modifier.height(24.dp))
         }
@@ -1634,7 +1651,8 @@ private fun ColumnScope.PresenterDetail(
                     onDragCancel = { connector?.sendPresenterStop() }
                 ) { change, drag ->
                     change.consume()
-                    connector?.sendPresenterMove(drag.x, drag.y)
+                    // The computer adds fractions of its screen width.
+                    connector?.sendPresenterMove(drag.x / size.width, drag.y / size.width)
                 }
             },
         contentAlignment = Alignment.Center
@@ -2112,16 +2130,13 @@ private fun ColumnScope.FilesDetail(
 
 @Composable
 private fun ColumnScope.BatteryDetail(
-    context: Context,
     connector: PairingConnector?,
     peerBattery: Pair<Int, Boolean>?,
     selectedFeatures: Set<String>,
     onFeatureChange: (String, Boolean) -> Unit
 ) {
     val feature = features.first { it.detail == Detail.BATTERY }
-    val localBattery = remember {
-        context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))?.let(BatterySnapshot::fromIntent)
-    }
+    val localBattery = phoneBattery()
     Body("Відстежуйте стан заряду телефону та комп’ютера.")
     Spacer(Modifier.height(16.dp))
     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {

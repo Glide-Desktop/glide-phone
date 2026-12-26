@@ -27,6 +27,7 @@ internal object IncomingHandshake {
         var secure: SSLSocket? = null
         try {
             socket.soTimeout = TIMEOUT_MS
+            socket.tcpNoDelay = true
             val firstLine = readLine(socket)
             val first = IdentityPacket.decode(firstLine) ?: throw IOException("Invalid identity")
             if (first.version !in IdentityPacket.MIN_VERSION..IdentityPacket.VERSION || first.id == identity.id ||
@@ -66,6 +67,7 @@ internal object IncomingHandshake {
         try {
             socket.connect(java.net.InetSocketAddress(address, peer.tcpPort ?: 1716), TIMEOUT_MS)
             socket.soTimeout = TIMEOUT_MS
+            socket.tcpNoDelay = true
             socket.getOutputStream().write(
                 IdentityPacket.encode(identity.id, deviceName, null, peer.id, peer.version).toByteArray(Charsets.UTF_8)
             )

@@ -7,12 +7,15 @@ import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.media.MediaMetadata
 import android.media.VolumeProvider
 import android.media.session.MediaSession
 import android.media.session.PlaybackState
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import org.json.JSONObject
 
 /**
@@ -24,6 +27,7 @@ internal object RemoteMediaNotification {
     private const val CHANNEL_ID = "glide_media"
     private const val NOTIFICATION_ID = 0x6d70 // "mp"
     private const val ACTION = "org.mindenit.glidephone.MPRIS_ACTION"
+    private const val COVER_PX = 512
     const val EXTRA_DEVICE = "device"
     const val EXTRA_PLAYER = "player"
     const val EXTRA_ACTION = "action"
@@ -56,7 +60,7 @@ internal object RemoteMediaNotification {
         val state = states.getValue(key)
         val deviceId = key.substringBefore('/')
         val deviceName = GlideHub.connectedDevices.firstOrNull { it.id == deviceId }?.name.orEmpty()
-        val art = GlideHub.mediaArt[state.albumArtUrl]?.let { runCatching { BitmapFactory.decodeByteArray(it, 0, it.size) }.getOrNull() }
+        val art = GlideHub.mediaArt[state.albumArtUrl]?.let { cover(app, it) }
 
         val media = session ?: MediaSession(app, "GlideMpris").also { session = it }
         media.setCallback(object : MediaSession.Callback() {
@@ -124,6 +128,33 @@ internal object RemoteMediaNotification {
         showing = key
     }
 
+    /** The last decoded cover with the bytes it came from; null when they are not a picture. */
+    private var cover: Pair<ByteArray, Bitmap?>? = null
+    private var decoding: ByteArray? = null
+
+    /** The picture in [bytes], or null while it is decoded; the notification is then updated again. */
+    private fun cover(context: Context, bytes: ByteArray): Bitmap? {
+        cover?.let { if (it.first === bytes) return it.second }
+        if (decoding === bytes) return null
+        decoding = bytes
+        Thread {
+            val bitmap = decodeCover(bytes, COVER_PX)
+            synchronized(this) {
+                if (decoding !== bytes) return@Thread
+                decoding = null
+                cover = bytes to bitmap
+            }
+            if (bitmap != null) Handler(Looper.getMainLooper()).post { update(context) }
+        }.start()
+        return null
+    }
+
+    /** The computer's volume changed: only the volume keys need to know. */
+    @Synchronized
+    fun updateVolume(context: Context) {
+        configureVolume(context.applicationContext, session ?: return, showing?.substringBefore('/') ?: return)
+    }
+
     /** Volume keys change the computer's default sink while our session is shown. */
     private fun configureVolume(context: Context, media: MediaSession, deviceId: String) {
         val sink = GlideHub.volumeSinks[deviceId]?.let { sinks -> sinks.firstOrNull { it.enabled } ?: sinks.firstOrNull() }
@@ -151,6 +182,7 @@ internal object RemoteMediaNotification {
         session?.let { it.isActive = false; it.release() }
         session = null
         showing = null
+        cover = null
     }
 
     @Synchronized
@@ -187,6 +219,18 @@ internal object RemoteMediaNotification {
         }
     }
 }
+
+/** Decodes a cover at a reduced size that is still at least [px] wide and high (unless it is smaller itself). */
+internal fun decodeCover(bytes: ByteArray, px: Int): Bitmap? = runCatching {
+    val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
+    options.inSampleSize = coverSample(minOf(options.outWidth, options.outHeight), px)
+    options.inJustDecodeBounds = false
+    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
+}.getOrNull()
+
+/** The power of two that [side] can be divided by without falling below [px]. */
+internal fun coverSample(side: Int, px: Int): Int = (side / px.coerceAtLeast(1)).coerceAtLeast(1).takeHighestOneBit()
 
 /** Buttons of the media notification (MprisMediaNotificationReceiver). */
 class MediaNotificationReceiver : BroadcastReceiver() {

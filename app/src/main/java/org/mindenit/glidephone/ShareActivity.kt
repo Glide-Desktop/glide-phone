@@ -133,12 +133,26 @@ class ShareActivity : ComponentActivity() {
             }
             finish(); return
         }
-        val ok = when (content) {
-            is Content.Files -> connector.sendFiles(content.uris, deviceId)
-            is Content.Url -> connector.sendShareUrl(content.url, deviceId)
-            is Content.Text -> connector.sendShareText(content.text, deviceId)
-            is Content.Keystrokes -> connector.sendType(content.text, deviceId)
+        when (content) {
+            is Content.Files -> {
+                // Opening a cloud file downloads it first. This activity holds the right to read
+                // the files, so it stays until all of them are open.
+                if (opening) return
+                opening = true
+                Thread {
+                    val ok = connector.sendFiles(content.uris, deviceId)
+                    runOnUiThread { delivered(ok) }
+                }.start()
+            }
+            is Content.Url -> delivered(connector.sendShareUrl(content.url, deviceId))
+            is Content.Text -> delivered(connector.sendShareText(content.text, deviceId))
+            is Content.Keystrokes -> delivered(connector.sendType(content.text, deviceId))
         }
+    }
+
+    private var opening = false
+
+    private fun delivered(ok: Boolean) {
         Toast.makeText(this, if (ok) "Надсилання розпочато" else "Пристрій не підтримує цю дію", Toast.LENGTH_SHORT).show()
         finish()
     }

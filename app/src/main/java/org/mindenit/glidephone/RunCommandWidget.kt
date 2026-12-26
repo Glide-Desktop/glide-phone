@@ -39,8 +39,12 @@ class RunCommandWidget : AppWidgetProvider() {
         if (intent.action != ACTION_RUN) return
         val device = intent.getStringExtra(EXTRA_DEVICE) ?: return
         val key = intent.getStringExtra(EXTRA_KEY) ?: return
-        val ok = RunCommandStore.run(context, device, key)
-        if (!ok) Toast.makeText(context, "Комп’ютер недоступний", Toast.LENGTH_SHORT).show()
+        val app = context.applicationContext
+        val pending = goAsync() // keeps the process while the computer connects
+        RunCommandStore.run(app, device, key) { ok ->
+            if (!ok) Toast.makeText(app, "Комп’ютер недоступний", Toast.LENGTH_SHORT).show()
+            pending.finish()
+        }
     }
 
     companion object {

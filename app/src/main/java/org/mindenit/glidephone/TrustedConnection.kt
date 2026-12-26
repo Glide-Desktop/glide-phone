@@ -1,6 +1,5 @@
 package org.mindenit.glidephone
 
-import android.os.SystemClock
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.io.EOFException
@@ -12,16 +11,14 @@ internal class TrustedConnection(
     val pending: IncomingHandshake.Pending,
     private val identity: LocalIdentity.Identity,
     private val trusted: TrustedPeerStore,
-    private val batteryEnabled: () -> Boolean,
-    private val readBattery: () -> BatterySnapshot?,
     private val onPacketReceived: (type: String, body: JSONObject) -> Unit = { _, _ -> }
 ) {
     private val writeLock = Any()
 
-    fun send(packetJson: String): Boolean = synchronized(writeLock) {
+    /** Sends [packetJson], which is a packet of [type]. */
+    fun send(packetJson: String, type: String): Boolean = synchronized(writeLock) {
         try {
             val socket = pending.socket
-            val type = JSONObject(packetJson).optString("type")
             if (type !in pending.peer.incomingCapabilities) return@synchronized false
             if (!socket.isClosed && socket.isConnected) {
                 val bytes = packetJson.toByteArray(Charsets.UTF_8)
@@ -50,41 +47,21 @@ internal class TrustedConnection(
         }
     }
 
+    /** Reads until the link ends; closing the socket from another thread ends it too. */
     fun run(keepRunning: () -> Boolean) {
         val socket = pending.socket
-        socket.soTimeout = 1_000
+        socket.soTimeout = silenceLimitMs(pending.peer.glideProtocol)
         socket.keepAlive = true
+        val input = socket.inputStream.buffered()
         val line = ByteArrayOutputStream()
-        var lastBattery: BatterySnapshot? = null
-        var nextCheck = 0L
-        // Glide desktops send a heartbeat every 10 s: silence means the link is dead, though TCP
-        // may take many minutes to notice (the computer went to sleep or left the network).
-        val heartbeats = (pending.peer.glideProtocol ?: 0) >= 2
-        var lastReceived = SystemClock.elapsedRealtime()
 
         while (keepRunning()) {
-            if (SystemClock.elapsedRealtime() >= nextCheck) {
-                nextCheck = SystemClock.elapsedRealtime() + 1_000
-                if (batteryEnabled()) {
-                    val battery = readBattery()
-                    if (battery != null && battery != lastBattery) {
-                        if (send(battery.packet())) lastBattery = battery
-                    }
-                } else {
-                    lastBattery = null
-                }
-            }
-
-            val byte = try { socket.inputStream.read() } catch (_: SocketTimeoutException) {
-                if (heartbeats && SystemClock.elapsedRealtime() - lastReceived > SILENCE_LIMIT_MS) throw IOException("Peer went silent")
-                continue
-            }
+            val byte = try { input.read() } catch (_: SocketTimeoutException) { throw IOException("Peer went silent") }
             if (byte < 0) throw EOFException("Peer disconnected")
             if (byte == '\n'.code) {
                 val lineStr = line.toString(Charsets.UTF_8.name())
                 line.reset()
                 handleIncomingLine(lineStr)
-                lastReceived = SystemClock.elapsedRealtime()
             } else {
                 if (line.size() >= IdentityPacket.MAX_BYTES) throw IOException("Packet too large")
                 line.write(byte)
@@ -105,8 +82,7 @@ internal class TrustedConnection(
                 ?.let { body.put(ProtocolPackets.KEY_PAYLOAD_PORT, it) }
 
             if (type == ProtocolPackets.TYPE_HEARTBEAT && (pending.peer.glideProtocol ?: 0) >= 2) {
-                sendRaw(JSONObject().put("id", System.currentTimeMillis())
-                    .put("type", ProtocolPackets.TYPE_HEARTBEAT).put("body", JSONObject()).toString())
+                sendRaw(ProtocolPackets.heartbeat())
                 return
             }
 
@@ -125,7 +101,16 @@ internal class TrustedConnection(
         }
     }
 
-    private companion object {
-        const val SILENCE_LIMIT_MS = 30_000L
+    internal companion object {
+        /**
+         * How long a computer may be silent before its link counts as dead, though TCP may take
+         * many minutes to notice (it went to sleep or left the network). Glide desktops send a
+         * heartbeat: every 10 s with protocol 2, every 60 s with protocol 3. 0 is no limit.
+         */
+        fun silenceLimitMs(glideProtocol: Int?): Int = when {
+            glideProtocol == null || glideProtocol < 2 -> 0
+            glideProtocol == 2 -> 30_000
+            else -> 150_000
+        }
     }
 }

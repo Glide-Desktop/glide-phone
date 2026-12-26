@@ -5,6 +5,9 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.drawable.Icon
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
 import android.service.controls.Control
 import android.service.controls.ControlsProviderService
 import android.service.controls.DeviceTypes
@@ -15,7 +18,7 @@ import androidx.annotation.RequiresApi
 import androidx.core.content.edit
 import org.json.JSONArray
 import org.json.JSONObject
-import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Flow
 import java.util.function.Consumer
 
@@ -53,19 +56,45 @@ internal object RunCommandStore {
 
     fun device(context: Context, id: String): Device? = all(context).firstOrNull { it.id == id }
 
-    /** Run [key] on [deviceId] if it is connected; brings the app online first. */
-    fun run(context: Context, deviceId: String, key: String): Boolean {
+    /**
+     * Run [key] on [deviceId]. The app may have been started just for this, so the device gets
+     * a few seconds to connect. Call on the main thread; [onResult] comes there too.
+     */
+    fun run(context: Context, deviceId: String, key: String, onResult: (Boolean) -> Unit) {
         GlideHub.goOnline(context)
         val connector = GlideHub.connector(context)
-        if (GlideHub.connectedDevices.none { it.id == deviceId }) return false
-        return connector.sendPacketTo(deviceId, ProtocolPackets.runCommandRequest(key))
+        val deadline = SystemClock.uptimeMillis() + CONNECT_WAIT_MS
+        val handler = Handler(Looper.getMainLooper())
+        fun attempt() {
+            when {
+                GlideHub.connectedDevices.any { it.id == deviceId } ->
+                    onResult(connector.sendPacketTo(deviceId, ProtocolPackets.runCommandRequest(key)))
+                SystemClock.uptimeMillis() >= deadline -> onResult(false)
+                else -> handler.postDelayed(::attempt, 200)
+            }
+        }
+        if (GlideHub.connectedDevices.none { it.id == deviceId }) connector.refreshAdvertise()
+        attempt()
     }
+
+    private const val CONNECT_WAIT_MS = 5_000L
 }
 
 /** Device controls for remote commands (RunCommandControlsProviderService), Android 11+. */
 @RequiresApi(Build.VERSION_CODES.R)
 class RunCommandControlsService : ControlsProviderService() {
-    private val subscribers = CopyOnWriteArrayList<Flow.Subscriber<in Control>>()
+    /** Each open panel with the controls it shows. */
+    private val subscribers = ConcurrentHashMap<Flow.Subscriber<in Control>, List<String>>()
+
+    override fun onCreate() {
+        super.onCreate()
+        instance = this
+    }
+
+    override fun onDestroy() {
+        if (instance === this) instance = null
+        super.onDestroy()
+    }
 
     private fun controlId(device: String, key: String) = "$device:$key"
 
@@ -113,7 +142,7 @@ class RunCommandControlsService : ControlsProviderService() {
     override fun createPublisherFor(controlIds: MutableList<String>): Flow.Publisher<Control> {
         GlideHub.goOnline(this)
         return Flow.Publisher { subscriber ->
-            subscribers += subscriber
+            subscribers[subscriber] = controlIds.toList()
             subscriber.onSubscribe(object : Flow.Subscription {
                 override fun request(n: Long) = Unit
                 override fun cancel() { subscribers.remove(subscriber) }
@@ -131,10 +160,22 @@ class RunCommandControlsService : ControlsProviderService() {
 
     override fun performControlAction(controlId: String, action: ControlAction, consumer: Consumer<Int>) {
         if (action !is CommandAction) { consumer.accept(ControlAction.RESPONSE_FAIL); return }
-        val ok = RunCommandStore.run(this, controlId.substringBefore(':'), controlId.substringAfter(':'))
-        consumer.accept(if (ok) ControlAction.RESPONSE_OK else ControlAction.RESPONSE_FAIL)
-        val updated = controlFor(controlId)
-        subscribers.forEach { it.onNext(updated) }
+        RunCommandStore.run(this, controlId.substringBefore(':'), controlId.substringAfter(':')) { ok ->
+            consumer.accept(if (ok) ControlAction.RESPONSE_OK else ControlAction.RESPONSE_FAIL)
+            val updated = controlFor(controlId)
+            subscribers.keys.forEach { it.onNext(updated) }
+        }
+    }
+
+    companion object {
+        @android.annotation.SuppressLint("StaticFieldLeak") // cleared in onDestroy
+        private var instance: RunCommandControlsService? = null
+
+        /** A computer came or went: open panels show whether its commands can run. */
+        fun refresh() {
+            val service = instance ?: return
+            service.subscribers.forEach { (subscriber, ids) -> ids.forEach { subscriber.onNext(service.controlFor(it)) } }
+        }
     }
 }
 
@@ -148,18 +189,18 @@ class RunCommandUrlActivity : androidx.activity.ComponentActivity() {
         val segments = intent.data?.pathSegments.orEmpty()
         val deviceId = segments.getOrNull(0)
         val key = segments.getOrNull(1)
-        val problem = when {
-            deviceId == null || key == null -> "Неправильне посилання на команду"
-            GlideHub.connector(this).pairedDevices().none { it.id == deviceId } -> "Пристрій не сполучено"
-            !RunCommandStore.run(this, deviceId, key) -> "Пристрій недоступний"
-            else -> null
-        }
-        if (problem != null) {
-            android.widget.Toast.makeText(this, problem, android.widget.Toast.LENGTH_LONG).show()
-        } else {
-            val vibrator = getSystemService(android.os.Vibrator::class.java)
-            if (vibrator?.hasVibrator() == true) {
-                @Suppress("DEPRECATION") vibrator.vibrate(100)
+        // The result may come after this activity is gone.
+        val app = applicationContext
+        fun problem(text: String) = android.widget.Toast.makeText(app, text, android.widget.Toast.LENGTH_LONG).show()
+        when {
+            deviceId == null || key == null -> problem("Неправильне посилання на команду")
+            GlideHub.connector(this).pairedDevices().none { it.id == deviceId } -> problem("Пристрій не сполучено")
+            else -> RunCommandStore.run(app, deviceId, key) { ok ->
+                val vibrator = app.getSystemService(android.os.Vibrator::class.java)
+                if (!ok) problem("Пристрій недоступний")
+                else if (vibrator?.hasVibrator() == true) {
+                    @Suppress("DEPRECATION") vibrator.vibrate(100)
+                }
             }
         }
         finish()

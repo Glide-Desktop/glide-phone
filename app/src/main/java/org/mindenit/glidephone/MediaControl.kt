@@ -9,7 +9,7 @@ import android.media.session.MediaSessionManager
 import android.media.session.PlaybackState
 import android.net.Uri
 import android.os.Handler
-import android.os.Looper
+import android.os.HandlerThread
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.util.concurrent.ConcurrentHashMap
@@ -36,29 +36,44 @@ internal object MediaControl {
     private val players = ConcurrentHashMap<String, Player>()
     @Volatile private var sessionsListener: MediaSessionManager.OnActiveSessionsChangedListener? = null
     @Volatile private var emit: ((String) -> Unit)? = null
+    /** Off the main thread: comparing covers reads every pixel. */
+    private val handler by lazy { Handler(HandlerThread("GlideMedia").apply { start() }.looper) }
 
     /** Watch media sessions and push list/state changes. Idempotent; needs notification access. */
     fun start(context: Context, send: (String) -> Unit) {
-        emit = send
-        if (sessionsListener != null) return
         val app = context.applicationContext
         val manager = app.getSystemService(Context.MEDIA_SESSION_SERVICE) as? MediaSessionManager ?: return
         val component = ComponentName(app, GlideNotificationListener::class.java)
-        val handler = Handler(Looper.getMainLooper())
         handler.post {
+            emit = send
             if (sessionsListener != null) return@post
             val listener = MediaSessionManager.OnActiveSessionsChangedListener { list ->
-                rebuild(app, list.orEmpty(), handler)
+                rebuild(app, list.orEmpty())
                 emit?.invoke(playerListPacket(app))
             }
             try {
                 manager.addOnActiveSessionsChangedListener(listener, component, handler)
                 sessionsListener = listener
-                rebuild(app, manager.getActiveSessions(component), handler)
+                rebuild(app, manager.getActiveSessions(component))
             } catch (_: SecurityException) {
                 // Notification access not granted yet; a later call retries.
             }
         }
+    }
+
+    /** Stop watching: no computer is left to tell. */
+    fun stop(context: Context) {
+        val manager = context.getSystemService(Context.MEDIA_SESSION_SERVICE) as? MediaSessionManager ?: return
+        handler.post {
+            emit = null
+            sessionsListener?.let { runCatching { manager.removeOnActiveSessionsChangedListener(it) } }
+            sessionsListener = null
+            clearPlayers()
+        }
+    }
+
+    private fun clearPlayers() {
+        players.keys.toList().forEach { name -> players.remove(name)?.let { runCatching { it.controller.unregisterCallback(it.callback) } } }
     }
 
     private fun ensurePlayers(context: Context) {
@@ -69,11 +84,11 @@ internal object MediaControl {
         } catch (_: SecurityException) {
             return
         }
-        rebuild(context, sessions, Handler(Looper.getMainLooper()))
+        rebuild(context, sessions)
     }
 
-    private fun rebuild(context: Context, sessions: List<MediaController>, handler: Handler) {
-        players.keys.toList().forEach { name -> players.remove(name)?.let { runCatching { it.controller.unregisterCallback(it.callback) } } }
+    private fun rebuild(context: Context, sessions: List<MediaController>) {
+        clearPlayers()
         sessions.forEach { controller ->
             if (controller.packageName == context.packageName) return@forEach // our own session
             val player = Player(appName(context, controller.packageName), controller)

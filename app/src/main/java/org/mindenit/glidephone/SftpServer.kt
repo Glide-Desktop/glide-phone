@@ -45,6 +45,9 @@ import java.security.PublicKey
 import java.security.SecureRandom
 import java.security.spec.PKCS8EncodedKeySpec
 import java.security.spec.X509EncodedKeySpec
+import java.util.concurrent.ScheduledFuture
+import java.util.concurrent.ScheduledThreadPoolExecutor
+import java.util.concurrent.TimeUnit
 
 /**
  * SFTP/SCP server for the KDE Connect sftp plugin, after SimpleSftpServer with the native
@@ -87,8 +90,19 @@ internal class SftpServer(private val context: Context, private val deviceKey: P
         storageDirs.addAll(paths.map { it.toAbsolutePath().normalize() })
     }
 
+    /**
+     * SSHD looks for expired sessions once a second, for as long as a computer has the files
+     * mounted. Its limits are minutes, so twice a minute will do.
+     */
+    private class SlowTimer : ScheduledThreadPoolExecutor(1) {
+        override fun scheduleAtFixedRate(command: Runnable, initialDelay: Long, period: Long, unit: TimeUnit): ScheduledFuture<*> =
+            super.scheduleAtFixedRate(command, 30, 30, TimeUnit.SECONDS)
+    }
+
     fun start(): Boolean {
         if (sshd.isStarted) return true
+        // Stopping the server ends its timer, too.
+        if (sshd.scheduledExecutorService == null) sshd.setScheduledExecutorService(SlowTimer(), true)
         for (port in 1739..1764) {
             try {
                 sshd.port = port

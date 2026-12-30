@@ -23,6 +23,8 @@ internal object ProtocolPackets {
     const val TYPE_GLIDE_FILES_REQUEST = "glide.files.request"
     /** Glide only: a clipboard image, its bytes sent as the payload. */
     const val TYPE_GLIDE_CLIPBOARD_IMAGE = "glide.clipboard.image"
+    /** Glide only: the computer asks the phone to call a number ([PhoneDialer]). */
+    const val TYPE_GLIDE_DIAL = "glide.telephony.dial"
 
     fun clipboardImage(mime: String, timestamp: Long = System.currentTimeMillis()): String = JSONObject()
         .put("id", System.currentTimeMillis())

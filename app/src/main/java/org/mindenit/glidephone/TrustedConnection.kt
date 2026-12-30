@@ -15,6 +15,9 @@ internal class TrustedConnection(
 ) {
     private val writeLock = Any()
 
+    /** The packet types the peer last heard this phone takes (the handshake lists them all). */
+    @Volatile var announcedIncoming: List<String> = IdentityPacket.INCOMING
+
     /** Sends [packetJson], which is a packet of [type]. */
     fun send(packetJson: String, type: String): Boolean = synchronized(writeLock) {
         try {

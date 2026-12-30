@@ -658,6 +658,28 @@ internal class PairingConnector(context: Context, private val onEvent: (Event) -
         plugins.setEnabled(deviceId, plugin, enabled)
         // Run only this plugin's onCreate (e.g. ask for notifications) right away.
         if (enabled) connections[deviceId]?.let { pluginCreated(it, plugin) }
+        announceCallFeatures()
+    }
+
+    /**
+     * Tells computers whether this phone calls and texts for them now, by repeating the identity
+     * when plugins, switches or permissions changed that.
+     */
+    fun announceCallFeatures() {
+        if (connections.isEmpty()) return
+        enqueue {
+            connections.forEach { (id, connection) ->
+                val incoming = IdentityPacket.incoming(
+                    calls = plugins.accepts(id, ProtocolPackets.TYPE_GLIDE_DIAL) && PhoneDialer.isAvailable(app),
+                    sms = plugins.accepts(id, ProtocolPackets.TYPE_SMS_REQUEST) && PhoneDialer.hasTelephony(app) &&
+                        SmsProvider.hasSendPermission(app)
+                )
+                if (incoming != connection.announcedIncoming &&
+                    connection.sendRaw(IdentityPacket.encode(LocalIdentity().loadOrCreate().id, deviceName, incoming = incoming))) {
+                    connection.announcedIncoming = incoming
+                }
+            }
+        }
     }
 
     /** Abort any pairing attempt in progress (links stay open). */
@@ -757,6 +779,7 @@ internal class PairingConnector(context: Context, private val onEvent: (Event) -
         updateWatchers()
         NotificationBridge.attach(this, app)
         emit(Event.Connected(id, name))
+        announceCallFeatures()
         DevicePlugin.entries.forEach { plugin -> pluginCreated(connection, plugin) }
         android.util.Log.i(LOG_TAG, "connected to $id")
         try {
@@ -1083,6 +1106,7 @@ internal class PairingConnector(context: Context, private val onEvent: (Event) -
                     .forEach { sendPacketTo(peerId, ProtocolPackets.contactsVcards(it)) }
             }
             ProtocolPackets.TYPE_TELEPHONY_REQUEST_MUTE -> TelephonyReporter.muteRinger(app)
+            ProtocolPackets.TYPE_GLIDE_DIAL -> main.post { PhoneDialer.dial(app, peerName, body.optString("number")) }
             ProtocolPackets.TYPE_RUNCOMMAND_REQUEST -> PhoneActions.handle(app, body)?.let { sendPacketTo(peerId, it) }
             ProtocolPackets.TYPE_GLIDE_FILES -> {
                 val list = body.optJSONArray("entries")

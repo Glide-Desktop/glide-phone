@@ -308,6 +308,7 @@ internal fun SharingDetail(
             tone = if (telephony) Tone.OK else Tone.WARN) {
             if (!telephony) SmallButton("Дозволити", tonal = true, onClick = onAdvanced)
         }
+        if (PhoneDialer.hasTelephony(context)) CallsFromComputerRow(connector)
     }
     Spacer(Modifier.height(8.dp))
     SyncPrivacySection()
@@ -585,6 +586,23 @@ internal fun ScreenshotsRow() {
             screenshots = on
             ScreenshotSync.apply(context)
         }
+    }
+}
+
+/** Glide-only: the computer may start calls (asks for the permission to call first). */
+@Composable
+private fun CallsFromComputerRow(connector: PairingConnector) {
+    val context = LocalContext.current
+    val prefs = remember { SetupPreferences(context) }
+    var calls by remember { mutableStateOf(PhoneDialer.startsCalls(context)) }
+    fun set(on: Boolean) {
+        prefs.callsFromComputer = on
+        calls = on
+        connector.announceCallFeatures()
+    }
+    val askCalls = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { set(it) }
+    SwitchRow("Дзвонити з комп’ютера", "Комп’ютер зможе починати дзвінок на цьому телефоні", calls) { on ->
+        if (on && !PhoneDialer.hasPermission(context)) askCalls.launch(Manifest.permission.CALL_PHONE) else set(on)
     }
 }
 

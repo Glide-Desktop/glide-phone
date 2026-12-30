@@ -24,7 +24,8 @@ internal object RemoteNotifications {
     }
 
     fun post(context: Context, key: String, appName: String, title: String, text: String,
-             silent: Boolean = false, icon: ByteArray? = null) {
+             silent: Boolean = false, icon: ByteArray? = null,
+             open: android.content.Intent = android.content.Intent(context, MainActivity::class.java)) {
         if (title.isBlank() && text.isBlank()) return
         if (!hasPermission(context)) return
         ensureChannel(context)
@@ -41,7 +42,7 @@ internal object RemoteNotifications {
             .setLocalOnly(true)
             .setLargeIcon(icon?.let { largeIcon(context, it) })
             .setContentIntent(android.app.PendingIntent.getActivity(
-                context, localId, android.content.Intent(context, MainActivity::class.java),
+                context, localId, open,
                 android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE
             ))
             .build()

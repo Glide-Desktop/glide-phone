@@ -139,7 +139,13 @@ internal class SetupPreferences(context: Context) {
         get() = preferences.getBoolean(KEY_SEND_SCREENSHOTS, false)
         set(value) { preferences.edit().putBoolean(KEY_SEND_SCREENSHOTS, value).apply() }
 
+    /** Glide-only: a connected computer may start calls (needs CALL_PHONE too). */
+    var callsFromComputer: Boolean
+        get() = preferences.getBoolean(KEY_CALLS_FROM_COMPUTER, false)
+        set(value) { preferences.edit().putBoolean(KEY_CALLS_FROM_COMPUTER, value).apply() }
+
     private companion object {
+        const val KEY_CALLS_FROM_COMPUTER = "calls_from_computer"
         const val KEY_SEND_SCREENSHOTS = "send_screenshots"
         const val KEY_PERSISTENT_NOTIFICATION = "persistent_notification"
         const val KEY_SEND_KEYSTROKES = "pref_sendkeystrokes_enabled"

@@ -93,6 +93,12 @@ class MainActivity : ComponentActivity() {
         GlideHub.inForeground = true
     }
 
+    /** Also after a permission dialog or the system settings. */
+    override fun onResume() {
+        super.onResume()
+        GlideHub.connectorIfCreated()?.announceCallFeatures()
+    }
+
     override fun onStop() {
         GlideHub.inForeground = false
         super.onStop()

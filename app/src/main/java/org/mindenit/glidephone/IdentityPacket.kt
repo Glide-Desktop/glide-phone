@@ -27,7 +27,8 @@ internal object IdentityPacket {
     /** Glide extensions version we announce (must match glide-phone-desktop's GLIDE_PROTOCOL). */
     const val GLIDE_PROTOCOL = 3
 
-    fun encode(id: String, name: String, tcpPort: Int? = null, targetDeviceId: String? = null, targetProtocolVersion: Int? = null): String {
+    fun encode(id: String, name: String, tcpPort: Int? = null, targetDeviceId: String? = null, targetProtocolVersion: Int? = null,
+               incoming: List<String> = INCOMING): String {
         require(validId.matches(id))
         require(tcpPort == null || tcpPort in 1716..1764)
         val safeName = invalidName.replace(name, "").filterNot { it.isISOControl() }.trim().take(32)
@@ -37,7 +38,7 @@ internal object IdentityPacket {
             .put("deviceName", safeName)
             .put("deviceType", "phone")
             .put("protocolVersion", VERSION)
-            .put("incomingCapabilities", JSONArray(INCOMING))
+            .put("incomingCapabilities", JSONArray(incoming))
             .put("outgoingCapabilities", JSONArray(OUTGOING))
             .put("glideProtocol", GLIDE_PROTOCOL)
         if (tcpPort != null) body.put("tcpPort", tcpPort)
@@ -104,6 +105,7 @@ internal object IdentityPacket {
         ProtocolPackets.TYPE_CONTACTS_REQUEST_UIDS,
         ProtocolPackets.TYPE_CONTACTS_REQUEST_VCARDS,
         ProtocolPackets.TYPE_TELEPHONY_REQUEST_MUTE,
+        ProtocolPackets.TYPE_GLIDE_DIAL,
         ProtocolPackets.TYPE_MOUSEPAD_KEYBOARDSTATE,
         ProtocolPackets.TYPE_MOUSEPAD_REQUEST,
         ProtocolPackets.TYPE_SHAREINPUTDEVICES_REQUEST,
@@ -117,6 +119,11 @@ internal object IdentityPacket {
         ProtocolPackets.TYPE_GLIDE_CLIPBOARD_IMAGE,
         ProtocolPackets.TYPE_RUNCOMMAND_REQUEST
     )
+
+    /** [INCOMING] without what a switch or a missing permission rules out right now. */
+    fun incoming(calls: Boolean, sms: Boolean): List<String> = INCOMING.filterNot {
+        (it == ProtocolPackets.TYPE_GLIDE_DIAL && !calls) || (it == ProtocolPackets.TYPE_SMS_REQUEST && !sms)
+    }
 
     /** Packet types this phone may send. */
     val OUTGOING = listOf(

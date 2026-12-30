@@ -84,6 +84,7 @@ and typing.
 | Wake-on-LAN (`glide.wol`, wake an offline paired computer) | implemented; magic packet unit-tested |
 | Send new screenshots to the computer | implemented (off by default) |
 | Computer battery low / charged alerts | implemented; unit-tested |
+| Calls started from the computer (`glide.telephony.dial`) | implemented (off by default: opens the dialler instead); rules unit-tested |
 | Explain refused KDE Connect computers in Devices | implemented |
 
 ## CI

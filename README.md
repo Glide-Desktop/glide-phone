@@ -6,7 +6,7 @@ KDE Connect protocol client in a Material 3 design that pairs with
 
 Everything KDE Connect Android does (notifications, files, clipboard, media, remote input,
 presenter, run commands, SMS, calls, contacts, SFTP, find my phone, …) plus Glide-only
-extras: Wake-on-LAN, screenshot sync, charge alerts. See [docs/FEATURES.md](docs/FEATURES.md)
+extras: Wake-on-LAN, screenshot sync, charge alerts, calls started from the computer. See [docs/FEATURES.md](docs/FEATURES.md)
 and [docs/PARITY.md](docs/PARITY.md).
 
 ## Download
